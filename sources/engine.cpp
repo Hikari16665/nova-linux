@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,8 +14,10 @@
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
+#include <fcitx-utils/misc.h>
 #include <fcitx-utils/standardpath.h>
 #include <fcitx-utils/utf8.h>
+#include <fcitx/action.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
@@ -25,7 +28,9 @@
 #include <fcitx/inputmethodentry.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/instance.h>
+#include <fcitx/statusarea.h>
 #include <nova_ui_rime.h>
+#include <yaml-cpp/yaml.h>
 
 namespace nova {
 namespace {
@@ -59,6 +64,8 @@ public:
     }
 
     RimeSessionId session = 0;
+    std::size_t settingsRevision = 0;
+    std::string layout;
     std::shared_ptr<const NovaUIContent> content;
 
 private:
@@ -184,12 +191,18 @@ std::shared_ptr<const NovaUIContent> makeContent(RimeApi &api, RimeSessionId ses
 class Nova final : public InputMethodEngineV2 {
 public:
     explicit Nova(Instance *instance)
-        : instance_(instance), runtime_(sharedData(), userData()),
+        : instance_(instance), runtime_(sharedData(), userData(), initialAuxBuild()),
           api_(runtime_.api()), stateFactory_([this](InputContext &) {
               return new State(api_);
           }) {
         instance_->inputContextManager().registerProperty("nova-state", &stateFactory_);
         api_.start_maintenance(False);
+        settingsAction_.setShortText("Nova 星语设置");
+        settingsAction_.setIcon("fcitx-nova");
+        settingsAction_.registerAction("nova-settings", &instance_->userInterfaceManager());
+        settingsAction_.connect<SimpleAction::Activated>([this](InputContext *) {
+            startProcess({(userData().parent_path() / "nova-tools/nova-settings").string()});
+        });
         focusOut_ = instance_->watchEvent(EventType::InputContextFocusOut,
                                            EventWatcherPhase::Default, [this](Event &event) {
             auto *ic = static_cast<InputContextEvent &>(event).inputContext();
@@ -204,13 +217,16 @@ public:
 
     void activate(const InputMethodEntry &entry, InputContextEvent &event) override {
         auto *ic = event.inputContext();
+        ic->statusArea().addAction(StatusGroup::InputMethod, &settingsAction_);
         if (!sensitive(ic)) {
             ensureSession(ic, entry.uniqueName() == "nova");
         }
     }
 
     void deactivate(const InputMethodEntry &, InputContextEvent &event) override {
-        clear(event.inputContext());
+        auto *ic = event.inputContext();
+        ic->statusArea().removeAction(&settingsAction_);
+        clear(ic);
     }
 
     void reset(const InputMethodEntry &, InputContextEvent &event) override {
@@ -297,6 +313,9 @@ public:
         }
     }
 
+    std::string themePath() { return setting("theme_path", ""); }
+
+    FCITX_ADDON_EXPORT_FUNCTION(Nova, themePath);
     FCITX_ADDON_EXPORT_FUNCTION(Nova, content);
     FCITX_ADDON_EXPORT_FUNCTION(Nova, panelAction);
     FCITX_ADDON_EXPORT_FUNCTION(Nova, page);
@@ -308,6 +327,68 @@ private:
     }
 
     State &state(InputContext *ic) { return *ic->propertyFor(&stateFactory_); }
+
+    static std::filesystem::path initialAuxBuild() {
+        try {
+            const auto settings = YAML::LoadFile((userData() / "settings.json").string());
+            const auto path = std::filesystem::path(settings["aux_build"].as<std::string>(""));
+            if (path.parent_path() == userData() / "aux-builds" &&
+                std::filesystem::is_regular_file(path / "nova_wx.table.bin")) {
+                return path;
+            }
+        } catch (const YAML::Exception &) {
+        }
+        return {};
+    }
+
+    void refreshSettings() {
+        const auto path = userData() / "settings.json";
+        std::error_code error;
+        const auto modified = std::filesystem::last_write_time(path, error);
+        if (modified == settingsTime_) {
+            return;
+        }
+        settingsTime_ = modified;
+        try {
+            if (error == std::errc::no_such_file_or_directory) {
+                settings_.reset();
+            } else if (!error) {
+                const auto config = YAML::LoadFile(path.string());
+                if (config.IsMap()) {
+                    settings_.reset(config);
+                }
+            }
+            ++settingsRevision_;
+        } catch (const YAML::Exception &exception) {
+            FCITX_WARN() << "Nova settings: " << exception.what();
+        }
+    }
+
+    std::string setting(const char *name, const char *fallback) const {
+        if (!settings_.IsMap()) {
+            return fallback;
+        }
+        return settings_[name].as<std::string>(fallback);
+    }
+
+    std::string property(const char *name) const {
+        const auto props = settings_.IsMap() ? settings_["properties"] : YAML::Node{};
+        return props && props.IsMap() ? props[name].as<std::string>("") : "";
+    }
+
+    std::optional<bool> options(const char *name) const {
+        const auto opts = settings_.IsMap() ? settings_["options"] : YAML::Node{};
+        if (opts && opts.IsMap()) {
+            const auto value = opts[name];
+            if (value && value.IsScalar()) {
+                try {
+                    return value.as<bool>();
+                } catch (const YAML::Exception &) {
+                }
+            }
+        }
+        return std::nullopt;
+    }
 
     RimeSessionId ensureSession(InputContext *ic, bool quanpin) {
         if (api_.is_maintenance_mode()) {
@@ -328,13 +409,37 @@ private:
             current.session = session;
         }
         const auto session = current.session;
-        if (api_.get_option(session, "quanpin") != quanpin ||
-            api_.get_option(session, "zrm") == quanpin) {
+        refreshSettings();
+        const auto layout = quanpin ? setting("layout", "quanpin") : "zrm";
+        if (current.settingsRevision != settingsRevision_ || current.layout != layout) {
+            if (!current.layout.empty()) {
+                clear(ic);
+            }
             api_.set_option(session, "flypy", False);
             api_.set_option(session, "mspy", False);
             api_.set_option(session, "sogou", False);
-            api_.set_option(session, "zrm", !quanpin);
-            api_.set_option(session, "quanpin", quanpin);
+            const bool stockZrm = layout == "zrm" && (!quanpin || property("nova_layout_override").empty());
+            api_.set_option(session, "zrm", stockZrm);
+            api_.set_option(session, "quanpin", layout == "quanpin");
+            api_.set_property(session, "nova_layout", layout.c_str());
+            api_.set_property(session, "nova_layout_type",
+                              (quanpin ? property("nova_layout_type") : std::string{}).c_str());
+            api_.set_property(session, "nova_layout_dir",
+                              (quanpin ? property("nova_layout_dir") : std::string{}).c_str());
+            for (const auto *name : {"nova_dicts", "nova_keymap_dirs", "nova_phrases_dirs",
+                                     "nova_algebra_dirs"}) {
+                api_.set_property(session, name, property(name).c_str());
+            }
+            api_.set_property(session, "nova_plugins_gen", std::to_string(settingsRevision_).c_str());
+            api_.set_property(session, "nova_overview_mode", setting("overview", "auto").c_str());
+            if (current.settingsRevision != settingsRevision_) {
+                for (const auto *name : {"full_shape", "ascii_punct", "english", "sp_abbrev",
+                                         "last_alts", "quanpin_partial"}) {
+                    api_.set_option(session, name, options(name).value_or(std::string_view(name) == "english"));
+                }
+            }
+            current.layout = layout;
+            current.settingsRevision = settingsRevision_;
         }
         return session;
     }
@@ -377,7 +482,8 @@ private:
                 const std::string raw(composition.preedit);
                 panel.setPreedit(Text(raw));
                 if (ic->capabilityFlags().test(CapabilityFlag::Preedit)) {
-                    const char *preview = context.commit_text_preview;
+                    const char *preview = options("inline_candidate").value_or(true)
+                                              ? context.commit_text_preview : nullptr;
                     if (!preview || !*preview) {
                         preview = raw.c_str();
                     }
@@ -397,6 +503,10 @@ private:
     }
 
     Instance *instance_;
+    SimpleAction settingsAction_;
+    YAML::Node settings_;
+    std::filesystem::file_time_type settingsTime_ = std::filesystem::file_time_type::min();
+    std::size_t settingsRevision_ = 1;
     RimeRuntime runtime_;
     RimeApi &api_;
     FactoryFor<State> stateFactory_;

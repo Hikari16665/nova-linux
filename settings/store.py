@@ -1,0 +1,292 @@
+"""Linux storage and activation for Nova's platform-neutral data plugins."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import fcntl
+import gzip
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import zipfile
+
+import novaplugin
+
+OPTIONS = {
+    "full_shape": ("全角字符", False),
+    "ascii_punct": ("中文状态下使用英文标点", False),
+    "english": ("中英混输", True),
+    "sp_abbrev": ("双拼简拼", False),
+    "last_alts": ("始终列出末词备选", False),
+    "quanpin_partial": ("全拼补全", False),
+    "inline_candidate": ("在输入框中显示首选", True),
+}
+TYPES = {
+    "shuangpin": "双拼", "table": "形码", "aux": "辅助码", "dict": "词库",
+    "theme": "主题", "keymap": "键位", "phrase": "短语", "algebra": "拼写规则",
+}
+DEFAULT_ENABLED = {"zrm", "flypy", "mspy", "sogou", "aux-wx", "aux-wubi"}
+THEMES = {"auto": "跟随系统", "light": "浅色", "dark": "深色",
+          "colorblind-light": "浅色高辨识度", "colorblind": "深色高辨识度"}
+LAYOUT_TYPES = {"shuangpin", "table"}
+PROPERTIES = {"dict": "nova_dicts", "keymap": "nova_keymap_dirs",
+              "phrase": "nova_phrases_dirs", "algebra": "nova_algebra_dirs"}
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def fcitx_data():
+    return Path(os.environ.get("FCITX_DATA_HOME") or
+                Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "fcitx5")
+
+
+@dataclass(frozen=True)
+class Plugin:
+    manifest: dict
+    path: Path
+    imported: bool = False
+
+    @property
+    def id(self):
+        return self.manifest["id"]
+
+    @property
+    def type(self):
+        return self.manifest["type"]
+
+
+def read_package(path):
+    if path.is_dir():
+        if path.is_symlink():
+            raise ValueError("请选择普通文件夹。")
+        members = [p for p in path.iterdir() if p.name not in novaplugin.IGNORED]
+        if any(p.is_symlink() or not p.is_file() for p in members):
+            raise ValueError("插件只能包含普通文件。")
+        sizes = [p.stat().st_size for p in members]
+        reader = novaplugin.read_folder
+    else:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+            if len({info.filename for info in members}) != len(members):
+                raise ValueError("压缩包里有重复文件名。")
+            if any(stat.S_IFMT(info.external_attr >> 16) not in
+                   {0, stat.S_IFREG, stat.S_IFDIR} for info in members):
+                raise ValueError("压缩包只能包含目录和普通文件。")
+            sizes = [info.file_size for info in members]
+        reader = novaplugin.read_zip
+    if len(members) > 128 or sum(sizes) > MAX_BYTES:
+        raise ValueError("插件最多包含 128 个文件，解压后不得超过 32 MiB。")
+    files, manifest, errors = reader(path)
+    if errors or manifest is None:
+        raise ValueError("\n".join(errors or ["缺少 manifest.yaml。"]))
+    return files, manifest
+
+
+def atomic_text(path, text):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=".pending-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def snapshot(parent, key, populate):
+    target = parent / key
+    if not target.exists():
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".pending-") as work:
+            pending = Path(work) / "payload"
+            pending.mkdir()
+            populate(pending)
+            pending.rename(target)
+    return target
+
+
+class Store:
+    def __init__(self, data=None):
+        self.data = (Path(data) if data is not None else fcitx_data()).absolute()
+        self.user = self.data / "nova"
+        self.shared = self.data / "nova-data"
+        self.settings = self.user / "settings.json"
+
+    def read(self):
+        try:
+            return json.loads(self.settings.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    @contextmanager
+    def edit(self):
+        self.user.mkdir(parents=True, exist_ok=True)
+        with (self.user / "settings.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            settings = self.read()
+            yield settings
+            self.write(settings)
+
+    def plugins(self, config):
+        found = {}
+        paths = [(p, False) for p in (self.shared / "plugins").glob("*/manifest.yaml")]
+        for pid, fingerprint in config.get("imported", {}).items():
+            if novaplugin.ID_RE.fullmatch(pid) and re.fullmatch("[0-9a-f]{64}", fingerprint):
+                paths.append((self.user / "plugins" / pid / fingerprint / "manifest.yaml", True))
+        for path, imported in paths:
+            try:
+                manifest, errors = novaplugin.parse_manifest(path.read_text(encoding="utf-8"))
+                if (not errors and manifest.get("type") in TYPES and
+                        novaplugin.ID_RE.fullmatch(manifest.get("id", ""))):
+                    found[manifest["id"]] = Plugin(manifest, path.parent, imported)
+            except OSError:
+                if not imported:
+                    raise
+        return dict(sorted(found.items()))
+
+    def enabled(self, config, plugin):
+        return config.get("enabled", {}).get(plugin.id, plugin.imported or plugin.id in DEFAULT_ENABLED)
+
+    def write(self, config):
+        plugins = self.plugins(config)
+        enabled = {pid: p for pid, p in plugins.items() if self.enabled(config, p)}
+        layout = enabled.get(config.get("layout"))
+        properties = {}
+        if layout and layout.type in LAYOUT_TYPES:
+            properties.update(nova_layout_dir=self.plugin_dir(layout),
+                              nova_layout_type=layout.type,
+                              nova_layout_override="1" if layout.imported else "")
+        elif config.get("layout") != "quanpin":
+            config["layout"] = "quanpin"
+        for kind, prop in PROPERTIES.items():
+            properties[prop] = "\n".join(self.plugin_dir(p) for p in enabled.values() if p.type == kind)
+        config["properties"] = properties
+        theme = config.get("theme", "auto")
+        if theme in THEMES:
+            path = self.shared / "nova_themes" / f"{theme}.yaml" if theme != "auto" else None
+        else:
+            plugin = enabled.get(theme)
+            path = plugin.path / "theme.yaml" if plugin and plugin.type == "theme" else None
+        if path is not None and ("\n" in str(path) or "\r" in str(path)):
+            raise ValueError("主题路径不能包含换行。")
+        config["theme_path"] = str(path) if path else ""
+        atomic_text(self.settings, json.dumps(config, ensure_ascii=False, sort_keys=True) + "\n")
+
+    @staticmethod
+    def plugin_dir(plugin):
+        path = str(plugin.path.resolve())
+        if "\n" in path or "\r" in path:
+            raise ValueError("插件路径不能包含换行。")
+        return path + "/"
+
+    def import_plugin(self, source):
+        files, text = read_package(source)
+        manifest, errors = novaplugin.parse_manifest(text)
+        if errors:
+            raise ValueError("\n".join(errors))
+        if manifest.get("type") not in TYPES:
+            raise ValueError("此版本支持数据插件。Lua 钩子和模型插件当前不可导入。")
+        manifest, errors, warnings = novaplugin.check(
+            files, text, syllables=novaplugin.load_syllables(self.shared / "nova_quanpin.txt"))
+        if errors:
+            raise ValueError("\n".join(errors))
+        fingerprint = hashlib.sha256(text.encode()).hexdigest()
+        pid = manifest["id"]
+        with self.edit() as config:
+            old = self.plugins(config).get(pid)
+            if old and old.type != manifest["type"]:
+                raise ValueError("同 ID 插件的类型必须一致。")
+            if config.get("aux") == pid:
+                raise ValueError("请先切换到其他辅助码，再替换正在使用的插件。")
+
+            def populate(path):
+                (path / "manifest.yaml").write_text(text, encoding="utf-8")
+                for name, content in files.items():
+                    (path / name).write_bytes(content)
+
+            snapshot(self.user / "plugins" / pid, fingerprint, populate)
+            config.setdefault("imported", {})[pid] = fingerprint
+            config.setdefault("enabled", {})[pid] = True
+        return manifest["name"], warnings
+
+    def change_plugin(self, pid, enabled=None):
+        with self.edit() as config:
+            plugin = self.plugins(config)[pid]
+            if enabled is not True and pid in {config.get("layout"), config.get("aux"), config.get("theme")}:
+                raise ValueError("请先切换正在使用的插件。")
+            overrides = config.setdefault("enabled", {})
+            if enabled is None:
+                if not plugin.imported:
+                    raise ValueError("内置插件无法删除。")
+                config["imported"].pop(pid)
+                overrides.pop(pid, None)
+            else:
+                overrides[pid] = enabled
+        if enabled is None:
+            self.clean_removed_plugin(pid)
+
+    def clean_removed_plugin(self, pid):
+        with (self.user / "settings.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if pid not in self.read().get("imported", {}):
+                shutil.rmtree(self.user / "plugins" / pid)
+
+    def select_aux(self, pid):
+        with self.edit() as config:
+            if pid == "aux-zrm":
+                config.pop("aux_build", None)
+            else:
+                plugin = self.plugins(config).get(pid)
+                if not plugin or plugin.type != "aux" or not self.enabled(config, plugin):
+                    raise ValueError("辅助码插件当前不可用。")
+                config["aux_build"] = str(self.compile_aux(plugin))
+            config["aux"] = pid
+
+    def compile_aux(self, plugin):
+        # Read the same condensed no-aux entries used to build the stock lexicon.
+        shared = self.shared.resolve(strict=True)
+        source = shared / "aux-base.tsv.gz"
+        aux = (plugin.path / "aux.tsv").read_bytes()
+        key = hashlib.sha256(os.fsencode(shared) + b"\0" + aux).hexdigest()
+        deploy = self.data / "nova-tools/nova-deploy"
+
+        def populate(output):
+            codes = {}
+            for line in aux.decode("utf-8").splitlines():
+                if line and not line.startswith("#"):
+                    char, values = line.split("\t")
+                    codes[char] = values.split(",")
+            with tempfile.TemporaryDirectory(dir=output.parent, prefix=".compile-") as tmp:
+                work = Path(tmp)
+                for path in shared.iterdir():
+                    if path.name not in {"build", source.name}:
+                        (work / path.name).symlink_to(path)
+                header = '---\nname: {}\nversion: "wx"\nsort: by_weight\nuse_preset_vocabulary: false\n'
+                with (work / "nova_wx.dict.yaml").open("w", encoding="utf-8") as main, \
+                     (work / "nova_wx_jp.dict.yaml").open("w", encoding="utf-8") as short, \
+                     gzip.open(source, "rt", encoding="utf-8") as entries:
+                    main.write(header.format("nova_wx") + "import_tables: [nova_wx_jp]\n...\n")
+                    short.write(header.format("nova_wx_jp") + "...\n")
+                    for line in entries:
+                        word, raw, count = line.rstrip("\n").split("\t")
+                        syllables = raw.split()
+                        abbrev = " ".join(s + "~" for s in syllables)
+                        short.write(f"{word}\t{abbrev}\t{count}\n")
+                        alternatives = [
+                            [f"{sp};{a}" for a in codes.get(ch, [])] or [sp]
+                            for ch, sp in zip(word, syllables)
+                        ] if len(word) == len(syllables) else [[sp] for sp in syllables]
+                        for sequence in itertools.islice(itertools.product(*alternatives), 4):
+                            main.write(f"{word}\t{' '.join(sequence)}\t{count}\n")
+                subprocess.run([str(deploy), str(work)], check=True, timeout=300)
+                for path in (work / "build").iterdir():
+                    shutil.move(path, output / path.name)
+
+        return snapshot(self.user / "aux-builds", key, populate)

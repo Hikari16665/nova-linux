@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -160,6 +162,25 @@ void run(Instance &instance) {
                             }),
             "Key 1 did not pin the first overview alternative");
     second.press(Key(FcitxKey_Escape));
+
+    // Change the default layout without replacing the existing Fcitx input method.
+    const auto data = std::filesystem::path(std::getenv("FCITX_DATA_HOME"));
+    const auto layout = data / "nova-data/plugins/flypy";
+    const auto settings = data / "nova/settings.json";
+    {
+        std::ofstream config(settings);
+        config << "layout: flypy\nproperties:\n  nova_layout_type: shuangpin\n"
+               << "  nova_layout_dir: " << layout.string() << "/\n";
+    }
+    second.type("nihc");
+    second.press(Key(FcitxKey_space));
+    require(second.commits == std::vector<std::string>{"你好", "你好"},
+            "Live switch to Xiaohe double pinyin failed");
+    std::filesystem::remove(settings);
+    second.type("nihao");
+    second.press(Key(FcitxKey_space));
+    require(second.commits.size() == 3 && second.commits.back() == "你好",
+            "Live switch back to full pinyin failed");
 
     second.setCapabilityFlags(CapabilityFlag::Password);
     require(!second.press(Key(FcitxKey_a)), "Password input was sent to Nova");

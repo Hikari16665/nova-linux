@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nova Settings
+Name[zh_CN]=Nova 星语设置
+Exec=@SETTINGS@ %F
+Icon=fcitx-nova
+Terminal=false
+Categories=Settings;
+MimeType=application/x-novaplugin;

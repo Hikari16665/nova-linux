@@ -16,7 +16,7 @@ case "$ID/${VERSION_ID:-rolling}" in
 esac
 
 build="$root/.build"
-if [[ ! -s "$build/stage/lib/libnova.so" || ! -s "$build/nova-data/build/nova.prism.bin" ||
+if [[ ! -x "$build/stage/bin/nova-deploy" || ! -s "$build/stage/lib/libnova.so" || ! -s "$build/nova-data/build/nova.prism.bin" ||
       ! -s "$build/nova-data/nova_lm/gpt2.gguf" ||
       ( "$mode" == --nova-panel &&
         ( ! -s "$build/stage/lib/libnova-classicui.so" || ! -s "$build/stage/classicui.conf" ) ) ]]; then
@@ -30,7 +30,7 @@ temp=$(mktemp -d "$output/.nova-package.XXXXXX")
 trap 'python3 -c '\''import shutil,sys; shutil.rmtree(sys.argv[1])'\'' "$temp"' EXIT
 name="nova-linux-$tag-$target-x86_64"
 bundle="$temp/$name"
-mkdir -p "$bundle"/{.build/stage/lib,package,data,docs,licenses,resources/brand}
+mkdir -p "$bundle"/{.build/stage/lib,.build/stage/bin,package,data,docs,licenses,resources/brand,settings}
 install -m755 "$root/package/install.sh" "$bundle/package/install.sh"
 cat >"$bundle/install.sh" <<'INSTALLER'
 #!/usr/bin/env bash
@@ -44,9 +44,13 @@ printf '%s\n' "$tag" >"$bundle/VERSION"
 install -m644 "$root/package/README.md" "$bundle/README.md"
 install -m644 "$root/"{LICENSE.txt,CHANGELOG.md} "$bundle/"
 install -m644 "$root/docs/compatibility.md" "$bundle/docs/"
-install -m644 "$root/data/"{nova.conf,nova-zrm.conf,nova-addon.conf.in} "$bundle/data/"
+install -m644 "$root/plugins/README.md" "$bundle/docs/plugins.md"
+install -m644 "$root/data/"{nova.conf,nova-zrm.conf,nova-addon.conf.in,org.novaime.Settings.desktop,novaplugin.xml} "$bundle/data/"
 install -m644 "$root/resources/brand/xingyu-512.png" "$bundle/resources/brand/"
 install -m755 "$build/stage/lib/libnova.so" "$bundle/.build/stage/lib/"
+install -m755 "$build/stage/bin/nova-deploy" "$bundle/.build/stage/bin/"
+install -m755 "$root/settings/nova-settings" "$bundle/settings/"
+install -m644 "$root/settings/"{store.py,novaplugin.py} "$bundle/settings/"
 if [[ -f "$build/stage/lib/private/libleveldb.so.1" ]]; then
     install -Dm755 "$build/stage/lib/private/libleveldb.so.1" "$bundle/.build/stage/lib/private/libleveldb.so.1"
 fi

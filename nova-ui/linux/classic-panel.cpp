@@ -103,7 +103,16 @@ void ClassicPanel::reset() {
 }
 
 std::pair<int, int> ClassicPanel::update(const NovaUIContent &content,
-                                        PangoContext *context, bool dark) {
+                                        PangoContext *context, bool dark,
+                                        const std::string &themePath) {
+    std::error_code error;
+    const auto time = themePath.empty() ? std::filesystem::file_time_type{}
+                                        : std::filesystem::last_write_time(themePath, error);
+    if (themePath != customPath_ || time != customTime_) {
+        customPath_ = themePath;
+        customTime_ = time;
+        customTheme_.reset(themePath.empty() || error ? nullptr : nova_ui_theme_load(themePath.c_str()));
+    }
     reset();
     dark_ = dark;
     NovaUIStyle style{};

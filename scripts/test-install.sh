@@ -13,7 +13,7 @@ esac
 # Reuse the build payload under two paths to check that release IDs travel with it.
 for tree in "$temp/source" "$temp/relocated"; do
     mkdir -p "$tree/.build"
-    cp -R -- "$root/package" "$root/data" "$root/resources" "$tree/"
+    cp -R -- "$root/package" "$root/data" "$root/resources" "$root/settings" "$tree/"
     cp -a --reflink=auto -- "$root/.build/stage" "$root/.build/nova-data" "$tree/.build/"
 done
 
@@ -25,6 +25,9 @@ printf '# User configuration\n' > "$FCITX_DATA_HOME/addon/classicui.conf"
 "$temp/source/package/install.sh" --standard-panel
 standard=$(readlink -- "$FCITX_DATA_HOME/nova-data")
 test -s "$standard/build/nova.prism.bin"
+test -x "$FCITX_DATA_HOME/nova-tools/nova-settings"
+test -x "$FCITX_DATA_HOME/nova-tools/nova-deploy"
+test -s "$XDG_DATA_HOME/applications/org.novaime.Settings.desktop"
 test -s "$XDG_DATA_HOME/icons/hicolor/512x512/apps/fcitx-nova.png"
 "$temp/relocated/package/install.sh" --standard-panel
 test "$(readlink -- "$FCITX_DATA_HOME/nova-data")" = "$standard"

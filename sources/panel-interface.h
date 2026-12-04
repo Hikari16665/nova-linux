@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <fcitx/addoninstance.h>
 #include <nova_ui.h>
 
@@ -14,3 +15,5 @@ FCITX_ADDON_DECLARE_FUNCTION(Nova, panelAction,
                              void(fcitx::InputContext *, NovaUIActionKind, int));
 FCITX_ADDON_DECLARE_FUNCTION(Nova, page, void(fcitx::InputContext *, bool));
 FCITX_ADDON_DECLARE_FUNCTION(Nova, modelReady, bool(fcitx::InputContext *));
+
+FCITX_ADDON_DECLARE_FUNCTION(Nova, themePath, std::string());

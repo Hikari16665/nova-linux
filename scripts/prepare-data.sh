@@ -36,6 +36,11 @@ cp -- "$root/.deps/rime-prelude/"{key_bindings,punctuation}.yaml "$stage/"
 cp -- "$root/nova-ui/themes/"*.yaml "$stage/nova_themes/"
 cp -- "$downloads/"{gpt2.gguf,charmap.tsv} "$stage/nova_lm/"
 cp -- "$downloads/"{nova_wx,nova_wx_jp}.dict.yaml "$stage/"
+if [[ ! -s "$stage/aux-base.tsv.gz" || "$downloads/nova_wx_jp.dict.yaml" -nt "$stage/aux-base.tsv.gz" ]]; then
+    awk -F '\t' 'body { gsub(/~/, "", $2); print $1 "\t" $2 "\t" $3 } /^\.\.\.$/ { body=1 }' \
+        "$downloads/nova_wx_jp.dict.yaml" | gzip -n > "$stage/aux-base.tsv.gz.part"
+    mv -f -- "$stage/aux-base.tsv.gz.part" "$stage/aux-base.tsv.gz"
+fi
 
 "$build/engine/nova-deploy" "$stage"
 rm -f -- "$stage/"{nova_wx,nova_wx_jp}.dict.yaml "$stage/"{installation,user}.yaml

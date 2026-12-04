@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Nova settings for Fcitx 5."""
+
+import sys
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gio, GLib, Gtk
+except (ImportError, ValueError) as error:
+    sys.exit(f"Nova settings needs GTK 4 and Python GObject: {error}")
+
+from pathlib import Path
+from threading import Thread
+
+from store import LAYOUT_TYPES, OPTIONS, THEMES, TYPES, Store
+
+APP_ID = "org.novaime.Settings"
+SITE = "https://github.com/Hikari16665/nova-linux"
+OVERVIEW = {"auto": "自动", "focus_only": "仅在焦点或辅码输入时", "off": "关闭"}
+
+
+def box(vertical=False, spacing=8):
+    return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                   spacing=spacing)
+
+
+def label(text, style=None):
+    widget = Gtk.Label(label=text, xalign=0, wrap=True, selectable=False)
+    if style:
+        widget.add_css_class(style)
+    return widget
+
+
+def button(text, callback):
+    widget = Gtk.Button(label=text)
+    widget.connect("clicked", lambda *_: callback())
+    return widget
+
+
+class Settings(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.store = Store()
+        self.window = None
+        self.busy = False
+
+    def do_activate(self):
+        if self.window is None:
+            self.window = Gtk.ApplicationWindow(application=self, title="Nova 星语设置")
+            self.window.set_default_size(840, 620)
+            self.window.set_titlebar(Gtk.HeaderBar())
+            self.stack = Gtk.Stack(hexpand=True, vexpand=True)
+            sidebar = Gtk.StackSidebar(stack=self.stack)
+            sidebar.set_size_request(138, -1)
+            body = box()
+            body.append(sidebar)
+            body.append(self.stack)
+            outer = box(True, 0)
+            outer.append(body)
+            self.status = label("")
+            self.status.set_margin_start(16)
+            self.status.set_margin_end(16)
+            self.status.set_margin_bottom(10)
+            self.status.set_visible(False)
+            outer.append(self.status)
+            self.window.set_child(outer)
+            self.pages = {}
+            for key, title in [("input", "输入方式"), ("options", "选项"), ("look", "外观"),
+                               ("plugins", "插件"), ("help", "使用说明"), ("advanced", "高级"),
+                               ("about", "关于")]:
+                panel = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+                self.stack.add_titled(panel, key, title)
+                self.pages[key] = panel
+            self.redraw()
+        self.window.present()
+
+    def do_open(self, files, *_):
+        self.activate()
+        self.stack.set_visible_child_name("plugins")
+        paths = [Path(f.get_path()) for f in files if f.get_path() is not None]
+        if paths:
+            self.import_files(paths)
+
+    def report(self, text):
+        self.status.set_text(text)
+        self.status.set_visible(bool(text))
+
+    def task(self, work, success="设置已保存。", background=False):
+        if self.busy:
+            return
+        self.busy = True
+        self.stack.set_sensitive(False)
+
+        def finish(message):
+            self.busy = False
+            self.stack.set_sensitive(True)
+            self.redraw()
+            self.report(message)
+            return GLib.SOURCE_REMOVE
+
+        def run():
+            try:
+                message = work() or success
+            except Exception as error:
+                message = str(error)
+            GLib.idle_add(finish, message)
+
+        if background:
+            self.report("正在处理，请稍候…")
+            Thread(target=run, daemon=True).start()
+        else:
+            run()
+
+    def set_value(self, key, value, option=False):
+        def write():
+            with self.store.edit() as config:
+                target = config.setdefault("options", {}) if option else config
+                target[key] = value
+        self.task(write)
+
+    def choose(self, panel, title, descriptions, current, callback):
+        ids = list(descriptions)
+        grid = box()
+        grid.append(label(title))
+        select = Gtk.DropDown.new_from_strings(list(descriptions.values()))
+        select.set_hexpand(True)
+        select.set_halign(Gtk.Align.END)
+        select.set_selected(ids.index(current) if current in ids else 0)
+        select.connect("notify::selected", lambda w, *_: callback(ids[w.get_selected()]))
+        grid.append(select)
+        panel.append(grid)
+
+    def redraw(self):
+        for page in self.pages.values():
+            panel = box(True, 14)
+            for direction in ("top", "bottom", "start", "end"):
+                getattr(panel, f"set_margin_{direction}")(22)
+            page.set_child(panel)
+        try:
+            self.config = self.store.read()
+            self.plugins = self.store.plugins(self.config)
+            self.input_page(self.panel("input"))
+            self.options_page(self.panel("options"))
+            self.look_page(self.panel("look"))
+            self.plugin_page(self.panel("plugins"))
+            self.help_page(self.panel("help"))
+            self.advanced_page(self.panel("advanced"))
+            self.about_page(self.panel("about"))
+        except (OSError, ValueError, TypeError) as error:
+            self.report(str(error))
+
+    def panel(self, name):
+        return self.pages[name].get_child().get_child()
+
+    def choices(self, kind):
+        return {p.id: p.manifest["name"] for p in self.plugins.values()
+                if p.type in kind and self.store.enabled(self.config, p)}
+
+    def input_page(self, panel):
+        panel.append(label("输入方式", "title-2"))
+        self.choose(panel, "默认打法", {"quanpin": "全拼", **self.choices(LAYOUT_TYPES)},
+                    self.config.get("layout", "quanpin"), lambda pid: self.set_value("layout", pid))
+        panel.append(label("使用 Fcitx 的「Nova 星语（全拼）」入口可跟随此设置。"
+                           "已有的「Nova 星语（自然码）」入口仍可直接切回自然码。", "dim-label"))
+        self.choose(panel, "辅助码", {"aux-zrm": "自然码形码", **self.choices({"aux"})},
+                    self.config.get("aux", "aux-zrm"),
+                    lambda pid: self.task(lambda: self.store.select_aux(pid),
+                                          "辅助码已保存。重新启动 Fcitx 5 后生效。", background=True))
+        panel.append(label("在音节后输入两个大写字母筛选汉字。切换辅助码时会在本机编译词库。", "dim-label"))
+        actions = box()
+        actions.append(button("管理插件", lambda: self.stack.set_visible_child_name("plugins")))
+        pid = self.config.get("layout", "quanpin")
+        if pid in self.plugins and self.plugins[pid].type == "shuangpin":
+            actions.append(button("查看双拼键位", lambda: self.keymap(self.plugins[pid])))
+        actions.set_halign(Gtk.Align.START)
+        panel.append(actions)
+
+    def options_page(self, panel):
+        panel.append(label("输入选项", "title-2"))
+        values = self.config.get("options", {})
+        for key, (text, default) in OPTIONS.items():
+            control = Gtk.CheckButton(label=text, active=values.get(key, default))
+            control.connect("toggled", lambda widget, key=key: self.set_value(key, widget.get_active(), True))
+            panel.append(control)
+        self.choose(panel, "自动展开备选", OVERVIEW, self.config.get("overview", "auto"),
+                    lambda value: self.set_value("overview", value))
+        panel.append(label("单按 Shift 切换中英文。方言模糊音和自定义键位可在插件页启用。", "dim-label"))
+
+    def look_page(self, panel):
+        panel.append(label("候选窗外观", "title-2"))
+        self.choose(panel, "主题", {**THEMES, **self.choices({"theme"})},
+                    self.config.get("theme", "auto"), lambda pid: self.set_value("theme", pid))
+        panel.append(label("主题应用于 Nova 彩色候选窗。Fcitx 5 普通候选窗的主题由桌面或 Fcitx 管理。",
+                           "dim-label"))
+
+    def plugin_page(self, panel):
+        panel.append(label("插件", "title-2"))
+        actions = box()
+        actions.append(button("导入插件文件…", lambda: self.choose_import(False)))
+        actions.append(button("导入文件夹…", lambda: self.choose_import(True)))
+        panel.append(actions)
+        active = {self.config.get("layout"), self.config.get("aux"), self.config.get("theme")}
+        for plugin in sorted(self.plugins.values(), key=lambda p: (p.type, p.manifest["name"])):
+            row = box()
+            description = box(True, 4)
+            description.set_hexpand(True)
+            description.append(label(plugin.manifest["name"], "heading"))
+            metadata = [TYPES[plugin.type], "已导入" if plugin.imported else "内置",
+                        plugin.manifest.get("author"), plugin.manifest.get("license")]
+            description.append(label(" · ".join(item for item in metadata if item), "dim-label"))
+            if plugin.manifest.get("description"):
+                description.append(label(plugin.manifest["description"]))
+            row.append(description)
+            switch = Gtk.Switch(active=self.store.enabled(self.config, plugin), valign=Gtk.Align.CENTER)
+            switch.update_property([Gtk.AccessibleProperty.LABEL], [plugin.manifest["name"]])
+            switch.set_sensitive(plugin.id not in active)
+            switch.connect("notify::active",
+                           lambda widget, _, pid=plugin.id: self.task(
+                               lambda: self.store.change_plugin(pid, widget.get_active())))
+            row.append(switch)
+            if plugin.imported:
+                remove = button("移除", lambda p=plugin: self.confirm_remove(p))
+                remove.set_valign(Gtk.Align.CENTER)
+                remove.set_sensitive(plugin.id not in active)
+                row.append(remove)
+            panel.append(row)
+            panel.append(Gtk.Separator())
+
+    def choose_import(self, folder):
+        action = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN
+        chooser = Gtk.FileChooserNative.new("导入 Nova 插件", self.window, action, "导入", "取消")
+        if not folder:
+            filter_ = Gtk.FileFilter()
+            filter_.set_name("Nova 插件")
+            filter_.add_pattern("*.novaplugin")
+            filter_.add_pattern("*.zip")
+            chooser.add_filter(filter_)
+
+        def response(dialog, result):
+            if result == Gtk.ResponseType.ACCEPT and dialog.get_file().get_path():
+                self.import_files([Path(dialog.get_file().get_path())])
+            dialog.destroy()
+
+        chooser.connect("response", response)
+        chooser.show()
+
+    def import_files(self, paths):
+        def install():
+            results = []
+            for path in paths:
+                try:
+                    name, warnings = self.store.import_plugin(path)
+                    results.append(f"已导入 {name}。" + (" " + " ".join(warnings) if warnings else ""))
+                except (OSError, ValueError, TypeError) as error:
+                    results.append(f"{path.name}：{error}")
+            return "\n".join(results)
+        self.task(install, background=True)
+
+    def confirm_remove(self, plugin):
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+                                   text=f"移除「{plugin.manifest['name']}」？",
+                                   secondary_text="该插件会从设置列表中移除，有同名内置插件时会恢复使用内置版本。")
+        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+        dialog.add_button("移除", Gtk.ResponseType.ACCEPT)
+
+        def response(widget, result):
+            widget.destroy()
+            if result == Gtk.ResponseType.ACCEPT:
+                self.task(lambda: self.store.change_plugin(plugin.id))
+        dialog.connect("response", response)
+        dialog.present()
+
+    def keymap(self, plugin):
+        groups = {}
+        for line in (plugin.path / "keys.tsv").read_text(encoding="utf-8").splitlines():
+            key, sep, syllable = line.partition("\t")
+            if sep and len(key) == 2:
+                groups.setdefault(key[0], []).append(f"{key}  {syllable}")
+        window = Gtk.Window(transient_for=self.window, title=plugin.manifest["name"],
+                            default_width=600, default_height=460)
+        grid = box(True)
+        grid.set_margin_start(20)
+        grid.set_margin_end(20)
+        grid.set_margin_top(18)
+        grid.set_margin_bottom(18)
+        for key, values in sorted(groups.items()):
+            grid.append(label(key.upper(), "heading"))
+            grid.append(label("    ".join(values)))
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_child(grid)
+        window.set_child(scroll)
+        window.present()
+
+    def help_page(self, panel):
+        panel.append(label("使用说明", "title-2"))
+        panel.append(label("空格上屏首选，数字键选择候选，单按 Shift 切换中英文。"))
+        panel.append(label("Tab 切换词块，方向键移动光标，Page Up 和 Page Down 翻页。"))
+        panel.append(Gtk.LinkButton.new_with_label(f"{SITE}/blob/nova/docs/compatibility.md", "桌面和应用兼容性"))
+
+    def advanced_page(self, panel):
+        panel.append(label("数据和配置", "title-2"))
+        panel.append(label(str(self.store.user), "dim-label"))
+        actions = box()
+        actions.append(button("打开数据目录", self.open_data))
+        actions.append(button("重新读取设置", lambda: self.task(self.reload,
+                                                                "已重新读取设置。")))
+        panel.append(actions)
+
+    def open_data(self):
+        self.store.user.mkdir(parents=True, exist_ok=True)
+        Gio.AppInfo.launch_default_for_uri(self.store.user.as_uri(), None)
+
+    def reload(self):
+        with self.store.edit():
+            pass
+
+    def about_page(self, panel):
+        panel.append(label("Nova 星语输入法", "title-2"))
+        panel.append(label("Fcitx 5 的社区 Linux 移植。"))
+        panel.append(Gtk.LinkButton.new_with_label(SITE, "Linux 项目"))
+        panel.append(Gtk.LinkButton.new_with_label("https://github.com/nova-ime/nova-plugins", "上游插件目录"))
+
+
+if __name__ == "__main__":
+    raise SystemExit(Settings().run(sys.argv))

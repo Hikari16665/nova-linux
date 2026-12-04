@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-novaplugin">
+    <comment>Nova input method plugin</comment>
+    <comment xml:lang="zh_CN">Nova 输入法插件</comment>
+    <glob pattern="*.novaplugin"/>
+  </mime-type>
+</mime-info>

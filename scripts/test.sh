@@ -14,3 +14,7 @@ export FCITX_DATA_HOME="$temp/data" FCITX_CONFIG_HOME="$temp/config" XDG_DATA_HO
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 "$root/scripts/install.sh" --standard-panel
 "$root/.build/engine/nova-smoke"
+
+if [[ "${NOVA_TEST_SETTINGS:-0}" == 1 ]]; then
+    dbus-run-session -- xvfb-run -a -n 77 env GDK_BACKEND=x11 python3 "$root/tests/settings-smoke.py"
+fi

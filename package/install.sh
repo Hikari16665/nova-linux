@@ -37,7 +37,7 @@ fi
 engine="$build/stage/lib/libnova.so"
 schema="$build/nova-data/build/nova.prism.bin"
 panel="$build/stage/lib/libnova-classicui.so"
-if [[ ! -f "$engine" || ! -f "$schema" ||
+if [[ ! -f "$engine" || ! -f "$schema" || ! -x "$build/stage/bin/nova-deploy" ||
       ( "$mode" == --nova-panel &&
         ( ! -f "$panel" || ! -f "$build/stage/classicui.conf" ) ) ]]; then
     printf 'Build the requested version first with scripts/build.sh %s\n' "$mode" >&2
@@ -75,7 +75,9 @@ if [[ -e "$data_dir/nova-data" && ! -L "$data_dir/nova-data" ]]; then
     exit 1
 fi
 
-inputs=(stage/lib/libnova.so)
+inputs=(stage/lib/libnova.so stage/bin/nova-deploy)
+applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mime="${XDG_DATA_HOME:-$HOME/.local/share}/mime"
 if [[ "$mode" == --nova-panel ]]; then
     inputs+=(stage/lib/libnova-classicui.so)
 fi
@@ -93,9 +95,10 @@ release="$runtime/${release_id:0:16}"
 if [[ ! -d "$release" ]]; then
     pending=$(mktemp -d -- "$runtime/.install.XXXXXX")
     trap 'if [[ -d "$pending" ]]; then python3 -c '\''import shutil,sys; shutil.rmtree(sys.argv[1])'\'' "$pending"; fi' EXIT
-    mkdir -p "$pending/lib/private" "$pending/data"
+    mkdir -p "$pending/lib/private" "$pending/data" "$pending/bin"
     cp -R -- "$build/nova-data/." "$pending/data/"
     install -m 755 -- "$engine" "$pending/lib/libnova.so"
+    install -m 755 -- "$build/stage/bin/nova-deploy" "$pending/bin/nova-deploy"
     if [[ "$mode" == --nova-panel ]]; then
         install -m 755 -- "$panel" "$pending/lib/libnova-classicui.so"
     fi
@@ -117,6 +120,31 @@ put() {
 }
 put "$root/data/nova.conf" "$data_dir/inputmethod/nova.conf" 644
 put "$root/data/nova-zrm.conf" "$data_dir/inputmethod/nova-zrm.conf" 644
+tools="$data_dir/nova-tools"
+mkdir -p "$tools" "$applications" "$mime/packages"
+put "$root/settings/store.py" "$tools/store.py" 644
+put "$root/settings/novaplugin.py" "$tools/novaplugin.py" 644
+put "$root/settings/nova-settings" "$tools/nova-settings" 755
+ln -sfn -- "$release/bin/nova-deploy" "$runtime/.nova-deploy-link"
+mv -fT -- "$runtime/.nova-deploy-link" "$tools/nova-deploy"
+desktop=$(mktemp -- "$applications/.nova-settings.XXXXXX")
+python3 - "$root/data/org.novaime.Settings.desktop" "$tools/nova-settings" "$desktop" <<'PYTHON'
+import sys
+from pathlib import Path
+
+source, command, target = sys.argv[1:]
+# Desktop Entry string escaping is applied after the Exec field's own quoting.
+escape = str.maketrans({'\\': '\\\\', '"': '\\"', '`': '\\`', '$': '\\$', '%': '%%'})
+quoted = '"' + command.translate(escape) + '"'
+Path(target).write_text(Path(source).read_text().replace('@SETTINGS@', quoted.replace('\\', '\\\\')))
+PYTHON
+chmod 644 "$desktop"
+mv -fT -- "$desktop" "$applications/org.novaime.Settings.desktop"
+put "$root/data/novaplugin.xml" "$mime/packages/novaplugin.xml" 644
+if command -v update-mime-database >/dev/null; then
+    update-mime-database "$mime"
+fi
+
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
 mkdir -p "$icons"
 put "$root/resources/brand/xingyu-512.png" "$icons/fcitx-nova.png" 644

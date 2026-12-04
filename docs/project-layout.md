@@ -8,7 +8,8 @@ Linux 版沿用 Nova 跨平台组件的目录名，Fcitx 相关代码放在 `sou
 | `nova-lm/` | GPT-2 重排插件、librime 补丁与 Linux 构建配置。 |
 | `nova-schema/` | Nova Rime 方案、Lua 处理器与随源词表。 |
 | `librime/` | 固定版本的上游 librime Git 子模块。 |
-| `plugins/` | 随输入方案分发的插件资源，目前包含自然码双拼键表。 |
+| `plugins/` | 遵循 Nova 跨平台格式的内置插件。 |
+| `settings/` | GTK 设置应用、插件管理和校验器。 |
 | `sources/` | Fcitx 输入引擎、Rime 运行时与方案部署程序。 |
 | `data/`、`resources/` | Fcitx 插件和输入法描述文件，以及品牌资源。 |
 | `package/`、`scripts/` | 安装实现、构建脚本和词库转换工具。安装入口为 `scripts/install.sh`。 |

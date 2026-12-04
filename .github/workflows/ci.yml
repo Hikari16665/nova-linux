@@ -51,7 +51,7 @@ jobs:
         if: matrix.target == 'arch'
         run: |
           pacman -Syu --noconfirm --needed base-devel cmake git curl unzip python \
-            dbus python-dbus python-gobject fcitx5 fcitx5-rime boost leveldb marisa opencc yaml-cpp \
+            dbus python-dbus python-gobject gtk4 xorg-server-xvfb xorg-xauth fcitx5 fcitx5-rime boost leveldb marisa opencc yaml-cpp \
             extra-cmake-modules wayland wayland-protocols \
             cairo pango gdk-pixbuf2 librsvg glib2 yoga nlohmann-json \
             libxcb xcb-imdkit xcb-util xcb-util-wm xcb-util-keysyms \
@@ -67,7 +67,7 @@ jobs:
             build-essential ca-certificates cmake curl dbus git pkg-config unzip \
             fcitx5 fcitx5-rime rime-data-luna-pinyin libfcitx5config-dev libfcitx5core-dev \
             libboost-dev libboost-regex-dev libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev \
-            python3 python3-dbus python3-gi xkb-data
+            python3 python3-dbus python3-gi gir1.2-gtk-4.0 xvfb xauth xkb-data
 
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +101,7 @@ jobs:
         run: |
           test "$(git -C .deps/librime rev-parse HEAD)" = "$(git rev-parse --verify :librime)"
           make -C nova-ui rime-syntax RIME_INC="$PWD/.deps/librime/src"
-          scripts/test.sh
+          NOVA_TEST_SETTINGS=1 scripts/test.sh
           python3 tests/ibus-smoke.py --with-rime
 
       - name: Verify install and upgrade

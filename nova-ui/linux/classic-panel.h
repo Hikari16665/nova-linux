@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <filesystem>
+#include <string>
 #include <utility>
 #include <cairo.h>
 #include <pango/pango-layout.h>
@@ -13,7 +15,7 @@ public:
     ClassicPanel();
     void reset();
     std::pair<int, int> update(const NovaUIContent &content,
-                               PangoContext *context, bool dark);
+                               PangoContext *context, bool dark, const std::string &themePath);
     bool visible() const { return layout_ != nullptr; }
     void paint(cairo_t *canvas, PangoContext *context) const;
     const NovaUIHit *hit(int x, int y) const;
@@ -24,10 +26,13 @@ private:
     using Layout = std::unique_ptr<NovaUILayout, decltype(&nova_ui_layout_free)>;
 
     static Theme loadTheme(const char *filename);
-    NovaUITheme *activeTheme() const { return dark_ ? darkTheme_.get() : lightTheme_.get(); }
+    NovaUITheme *activeTheme() const { return customTheme_ ? customTheme_.get() : (dark_ ? darkTheme_.get() : lightTheme_.get()); }
 
     Theme darkTheme_;
     Theme lightTheme_;
+    Theme customTheme_{nullptr, nova_ui_theme_free};
+    std::string customPath_;
+    std::filesystem::file_time_type customTime_{};
     Layout layout_{nullptr, nova_ui_layout_free};
     bool dark_ = true;
     const NovaUIHit *hovered_ = nullptr;

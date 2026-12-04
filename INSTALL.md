@@ -2,6 +2,12 @@
 
 支持 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 系统，CPU 需支持 AVX2。预编译安装包的使用方式见 [发布包说明](package/README.md)。从源码构建时，工具会下载并校验 Nova 模型与词库，然后在本机编译字典。
 
+## 打开设置
+
+安装后可从应用菜单或 Fcitx 托盘菜单打开「Nova 星语设置」。设置窗口需要 GTK 4 和 Python GObject，插件文件关联使用 shared-mime-info。Arch Linux 可用 `sudo pacman -S --needed gtk4 python-gobject shared-mime-info`，Ubuntu 和 Debian 可用 `sudo apt install gir1.2-gtk-4.0 python3-gi shared-mime-info`。
+
+「输入方式」页可在全拼、启用的双拼和形码之间切换。选择在现有「Nova 星语（全拼）」入口生效，「Nova 星语（自然码）」入口可直接使用自然码。换辅助码会在后台重新编译词库，完成后重载 Fcitx 5。「插件」页支持导入、启停和移除用户插件。[插件格式与分发](plugins/README.md)
+
 ## 安装构建依赖
 
 在 Arch Linux 上，完整版本使用以下依赖。

@@ -1,0 +1,12 @@
+--- a/src/ui/classic/inputwindow.cpp
++++ b/src/ui/classic/inputwindow.cpp
+@@ -366,7 +366,8 @@
+         if (auto *engine = instance->addonManager().addon("nova", false)) {
+             if (auto content = engine->call<INova::content>(inputContext)) {
+                 const auto size = novaPanel_.update(*content, context_.get(),
+-                                                   parent_->darkAppearance());
++                                                   parent_->darkAppearance(),
++                                                   engine->call<INova::themePath>());
+                 if (novaPanel_.visible()) {
+                     visible_ = true;
+                     CLASSICUI_DEBUG() << "Nova panel " << size.first << "x" << size.second

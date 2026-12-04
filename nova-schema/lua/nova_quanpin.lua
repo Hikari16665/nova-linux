@@ -444,7 +444,7 @@ local function layout_of(ctx)
         return ctx:get_option("sp_abbrev") and load_shuangpin("zrm", gen) and "zrm" or nil
     end
     local id = ctx:get_property("nova_layout") or ""
-    if id ~= "" and id ~= "zrm" and id ~= "quanpin" then
+    if id ~= "" and id ~= "quanpin" then
         return load_shuangpin(id, gen, ctx:get_property("nova_layout_dir")) and id or nil
     end
     for _, name in ipairs(LEGACY) do

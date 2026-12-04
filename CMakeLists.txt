@@ -4,6 +4,7 @@ project(nova-linux VERSION 0.2.0 LANGUAGES C CXX)
 include(CTest)
 find_package(Fcitx5Core 5.1.12 REQUIRED)
 find_package(Fcitx5Config REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,13 +39,14 @@ target_link_libraries(nova-rime PRIVATE rime-static)
 target_include_directories(nova-rime PUBLIC sources "${NOVA_DEPS}/librime/src")
 
 add_library(nova MODULE sources/engine.cpp "${NOVA_UI}/src/rime_glue.cc")
-target_link_libraries(nova PRIVATE Fcitx5::Core Fcitx5::Config nova-rime nova-layout)
+target_link_libraries(nova PRIVATE Fcitx5::Core Fcitx5::Config nova-rime nova-layout yaml-cpp::yaml-cpp)
 target_link_options(nova PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:-z,defs" "LINKER:-z,nodelete")
 target_compile_options(nova PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 set_target_properties(nova PROPERTIES INSTALL_RPATH "$ORIGIN/private")
 
 add_executable(nova-deploy sources/deploy.cpp)
 target_link_libraries(nova-deploy PRIVATE nova-rime)
+set_target_properties(nova-deploy PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/private")
 
 if(BUILD_TESTING)
     add_executable(nova-smoke tests/fcitx-smoke.cpp)
@@ -53,3 +55,4 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS nova LIBRARY DESTINATION lib)
+install(TARGETS nova-deploy RUNTIME DESTINATION bin)

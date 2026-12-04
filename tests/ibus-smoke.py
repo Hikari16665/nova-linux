@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -48,7 +49,7 @@ def wait_for(predicate, description, seconds=10):
     raise RuntimeError(description)
 
 
-def verify_input(bus, with_rime):
+def verify_input(bus, with_rime, aux=None):
     controller = dbus.Interface(bus.get_object("org.fcitx.Fcitx5", "/controller"), CONTROLLER)
     ibus = dbus.Interface(bus.get_object(IBUS, "/org/freedesktop/IBus"), IBUS)
     path = ibus.CreateInputContext("nova-ibus-smoke")
@@ -88,6 +89,17 @@ def verify_input(bus, with_rime):
             raise RuntimeError(f"{engine}: commits={commits!r}, preedits={preedits!r}")
         print(f"{engine}: IBus preedit and commit 你好")
 
+    if aux:
+        commits.clear()
+        context.Reset()
+        for char, code in (("n", 49), ("i", 23), ("W", 17), ("Q", 16), (" ", 57)):
+            context.ProcessKeyEvent(ord(char), code, 0)
+            context.ProcessKeyEvent(ord(char), code, RELEASE)
+        wait_for(lambda: bool(commits), "Nova did not commit after rebuilt Wubi auxiliary input")
+        if commits != ["你"]:
+            raise RuntimeError(f"Wubi auxiliary code niWQ: commits={commits!r}")
+        print("nova: rebuilt Wubi auxiliary code niWQ committed 你")
+
     context.FocusOut()
 
 
@@ -95,6 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-rime", action="store_true", help="also test the installed fcitx5-rime add-on")
     parser.add_argument("--installer", type=Path, help="install an extracted release bundle using its default mode")
+    parser.add_argument("--wubi-aux", action="store_true", help="locally rebuild and use the bundled Wubi auxiliary dictionary")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     DBusGMainLoop(set_as_default=True)
@@ -122,6 +135,11 @@ def main():
             env.pop(name, None)
         installer = [args.installer.resolve()] if args.installer else [root / "scripts/install.sh", "--standard-panel"]
         subprocess.run(installer, env=env, check=True)
+        if args.wubi_aux:
+            sys.path.insert(0, str(directory / "data/nova-tools"))
+            from store import Store
+            Store(directory / "data").select_aux("aux-wubi")
+
         with start_process("dbus-daemon", "--session", "--nofork", "--print-address=1",
                            stdout=subprocess.PIPE, text=True) as daemon:
             address = daemon.stdout.readline().strip()
@@ -140,7 +158,7 @@ def main():
                     try:
                         wait_for(lambda: bus.name_has_owner(IBUS) and bus.name_has_owner("org.fcitx.Fcitx5"),
                                  "Fcitx did not register its controller and IBus frontend")
-                        verify_input(bus, args.with_rime)
+                        verify_input(bus, args.with_rime, args.wubi_aux)
                     except Exception:
                         print(log.read_text(encoding="utf-8", errors="replace"))
                         raise
