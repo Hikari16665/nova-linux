@@ -1,5 +1,6 @@
 """Linux storage and activation for Nova's platform-neutral data plugins."""
 
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
@@ -169,15 +170,37 @@ class Store:
             properties[prop] = "\n".join(self.plugin_dir(p) for p in enabled.values() if p.type == kind)
         config["properties"] = properties
         theme = config.get("theme", "auto")
-        if theme in THEMES:
-            path = self.shared / "nova_themes" / f"{theme}.yaml" if theme != "auto" else None
-        else:
-            plugin = enabled.get(theme)
-            path = plugin.path / "theme.yaml" if plugin and plugin.type == "theme" else None
+        path = self.theme_file(theme, enabled)
         if path is not None and ("\n" in str(path) or "\r" in str(path)):
             raise ValueError("主题路径不能包含换行。")
         config["theme_path"] = str(path) if path else ""
         atomic_text(self.settings, json.dumps(config, ensure_ascii=False, sort_keys=True) + "\n")
+
+    def theme_file(self, selection, plugins):
+        if selection == "custom":
+            return self.user / "theme.yaml"
+        if selection in THEMES:
+            return self.shared / "nova_themes" / f"{selection}.yaml" if selection != "auto" else None
+        if selection.startswith("plugin:"):
+            plugin = plugins.get(selection.removeprefix("plugin:"))
+            if plugin and plugin.type == "theme":
+                return plugin.path / "theme.yaml"
+        return None
+
+    def edit_theme(self, text):
+        with self.edit() as config:
+            atomic_text(self.user / "theme.yaml", text)
+            config["theme"] = "custom"
+
+    def aux_statistics(self):
+        occurrence, frequency = Counter(), Counter()
+        with gzip.open(self.shared / "aux-base.tsv.gz", "rt", encoding="utf-8") as entries:
+            for line in entries:
+                word, _, weight = line.rstrip("\n").split("\t")
+                for char in word.replace("·", ""):
+                    occurrence[char] += 1
+                    frequency[char] += int(weight)
+        return occurrence, frequency
 
     @staticmethod
     def plugin_dir(plugin):
@@ -194,7 +217,8 @@ class Store:
         if manifest.get("type") not in TYPES:
             raise ValueError("此版本支持数据插件。Lua 钩子和模型插件当前不可导入。")
         manifest, errors, warnings = novaplugin.check(
-            files, text, syllables=novaplugin.load_syllables(self.shared / "nova_quanpin.txt"))
+            files, text, syllables=novaplugin.load_syllables(self.shared / "nova_quanpin.txt"),
+            base=self.aux_statistics() if manifest["type"] == "aux" else None)
         if errors:
             raise ValueError("\n".join(errors))
         fingerprint = hashlib.sha256(text.encode()).hexdigest()
@@ -219,7 +243,9 @@ class Store:
     def change_plugin(self, pid, enabled=None):
         with self.edit() as config:
             plugin = self.plugins(config)[pid]
-            if enabled is not True and pid in {config.get("layout"), config.get("aux"), config.get("theme")}:
+            active = {config.get("layout"), config.get("aux"),
+                      config.get("theme", "").removeprefix("plugin:")}
+            if enabled is not True and pid in active:
                 raise ValueError("请先切换正在使用的插件。")
             overrides = config.setdefault("enabled", {})
             if enabled is None:

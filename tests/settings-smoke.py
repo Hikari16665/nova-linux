@@ -71,6 +71,20 @@ def main():
         store.change_plugin("smoke-phrase")
         require(not plugin.path.exists(), "Removed plugin files are still installed")
 
+    app.redraw()
+    app.stack.set_visible_child_name("look")
+    app.theme_editor()
+    from gi.repository import Gtk
+    dialogs = [win for win in Gtk.Window.get_toplevels() if isinstance(win, Gtk.Dialog)]
+    require(len(dialogs) == 1, "The custom theme editor did not open")
+    dialogs[0].response(Gtk.ResponseType.ACCEPT)
+    context = GLib.MainContext.default()
+    while app.busy:
+        context.iteration(True)
+    config = store.read()
+    require(config["theme"] == "custom" and Path(config["theme_path"]).is_file(),
+            "The custom theme was not saved")
+
     app.stack.set_visible_child_name("options")
     require(app.stack.get_visible_child_name() == "options", "Could not open the options page")
     app.window.destroy()

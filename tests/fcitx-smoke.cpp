@@ -182,10 +182,21 @@ void run(Instance &instance) {
     require(second.commits.size() == 3 && second.commits.back() == "你好",
             "Live switch back to full pinyin failed");
 
+    {
+        std::ofstream config(settings);
+        config << "layout: wubi86\nproperties:\n  nova_layout_type: table\n"
+               << "  nova_layout_dir: " << (data / "nova-data/plugins/wubi86").string() << "/\n";
+    }
+    second.type("wqiy");
+    second.press(Key(FcitxKey_space));
+    require(second.commits.size() == 4 && second.commits.back() == "你",
+            "Live switch to the Wubi shape-code plugin failed");
+    std::filesystem::remove(settings);
+
     second.setCapabilityFlags(CapabilityFlag::Password);
     require(!second.press(Key(FcitxKey_a)), "Password input was sent to Nova");
 
-    std::cout << "Fcitx checks passed for both entry points, overview key 1, Shift, Tab, click selection, "
+    std::cout << "Fcitx checks passed for both entry points, live Xiaohe and Wubi switching, overview key 1, Shift, Tab, click selection, "
                  "focus isolation, model loading, and password passthrough.\n";
 }
 

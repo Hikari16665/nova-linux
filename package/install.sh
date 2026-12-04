@@ -45,7 +45,7 @@ if [[ ! -f "$engine" || ! -f "$schema" || ! -x "$build/stage/bin/nova-deploy" ||
 fi
 
 if [[ -f "$root/package/target" ]]; then
-    modules=("$engine")
+    modules=("$engine" "$build/stage/bin/nova-deploy")
     if [[ "$mode" == --nova-panel ]]; then
         modules+=("$panel")
     fi
@@ -143,6 +143,9 @@ mv -fT -- "$desktop" "$applications/org.novaime.Settings.desktop"
 put "$root/data/novaplugin.xml" "$mime/packages/novaplugin.xml" 644
 if command -v update-mime-database >/dev/null; then
     update-mime-database "$mime"
+fi
+if command -v update-desktop-database >/dev/null; then
+    update-desktop-database "$applications"
 fi
 
 icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"

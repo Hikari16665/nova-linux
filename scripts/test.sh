@@ -16,5 +16,6 @@ unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 "$root/.build/engine/nova-smoke"
 
 if [[ "${NOVA_TEST_SETTINGS:-0}" == 1 ]]; then
-    dbus-run-session -- xvfb-run -a -n 77 env GDK_BACKEND=x11 python3 "$root/tests/settings-smoke.py"
+    dbus-run-session -- xvfb-run -a -n 77 env GDK_BACKEND=x11 GIO_USE_VFS=local GTK_A11Y=none GTK_USE_PORTAL=0 \
+        python3 "$root/tests/settings-smoke.py"
 fi
