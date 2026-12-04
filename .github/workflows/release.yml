@@ -71,7 +71,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           if [[ "$TARGET" == debian-13 ]]; then
-            libraries=(libmarisa0 libboost-regex1.83.0)
+            libraries=(libmarisa0)
           else
             libraries=(libmarisa1)
           fi

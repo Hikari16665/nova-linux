@@ -28,7 +28,7 @@ sudo apt install fcitx5 python3 libleveldb1d libmarisa1 libopencc1.1 libyaml-cpp
 Debian 13
 
 ```bash
-sudo apt install fcitx5 python3 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8 libboost-regex1.83.0
+sudo apt install fcitx5 python3 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8
 ```
 
 ## 安装和升级
