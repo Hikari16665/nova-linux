@@ -20,7 +20,7 @@ sudo pacman -S --needed base-devel cmake git curl unzip python \
 ```bash
 sudo apt install build-essential ca-certificates cmake curl git unzip python3 \
   fcitx5 libfcitx5core-dev libfcitx5config-dev libboost-dev \
-  libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev pkg-config
+  libboost-regex-dev libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev pkg-config
 ```
 
 ## 构建

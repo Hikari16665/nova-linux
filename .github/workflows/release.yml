@@ -68,11 +68,17 @@ jobs:
         if: matrix.target != 'arch'
         env:
           DEBIAN_FRONTEND: noninteractive
+          TARGET: ${{ matrix.target }}
         run: |
+          if [[ "$TARGET" == debian-13 ]]; then
+            libraries=(libmarisa0 libboost-regex1.83.0)
+          else
+            libraries=(libmarisa1)
+          fi
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates dbus git \
             python3 python3-dbus python3-gi fcitx5 fcitx5-rime rime-data-luna-pinyin \
-            libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8
+            libleveldb1d libopencc1.1 libyaml-cpp0.8 "${libraries[@]}"
 
       - name: Check out runtime tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

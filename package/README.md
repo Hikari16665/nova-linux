@@ -15,14 +15,20 @@
 Arch Linux
 
 ```bash
-sudo pacman -S --needed fcitx5 leveldb marisa opencc yaml-cpp \
+sudo pacman -S --needed fcitx5 python leveldb marisa opencc yaml-cpp \
   cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland
 ```
 
-Ubuntu 26.04 LTS 和 Debian 13
+Ubuntu 26.04 LTS
 
 ```bash
-sudo apt install fcitx5 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8
+sudo apt install fcitx5 python3 libleveldb1d libmarisa1 libopencc1.1 libyaml-cpp0.8
+```
+
+Debian 13
+
+```bash
+sudo apt install fcitx5 python3 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8 libboost-regex1.83.0
 ```
 
 ## 安装和升级
