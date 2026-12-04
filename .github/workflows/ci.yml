@@ -6,12 +6,17 @@ on:
   pull_request:
     branches: [nova]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release_version:
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.release_version || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -19,16 +24,31 @@ defaults:
     shell: bash
 
 jobs:
-  arch-build:
-    name: Arch Linux build and tests
+  build:
+    name: ${{ matrix.target }} x86_64
     runs-on: ubuntu-24.04
-    container: archlinux:base
+    container: ${{ matrix.image }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: arch
+            image: archlinux:base
+            mode: --nova-panel
+          - target: ubuntu-26.04
+            image: ubuntu:26.04
+            mode: --standard-panel
+          - target: debian-13
+            image: debian:13-slim
+            mode: --standard-panel
     env:
       NOVA_JOBS: '4'
+      BUILD_MODE: ${{ matrix.mode }}
 
     steps:
-      - name: Install build dependencies
+      - name: Install Arch build dependencies
+        if: matrix.target == 'arch'
         run: |
           pacman -Syu --noconfirm --needed base-devel cmake git curl unzip python \
             dbus python-dbus python-gobject fcitx5 fcitx5-rime boost leveldb marisa opencc yaml-cpp \
@@ -37,6 +57,18 @@ jobs:
             libxcb xcb-imdkit xcb-util xcb-util-wm xcb-util-keysyms \
             libxkbcommon-x11 libxkbfile iso-codes xkeyboard-config
 
+      - name: Install Ubuntu or Debian build dependencies
+        if: matrix.target != 'arch'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl dbus git pkg-config unzip \
+            fcitx5 fcitx5-rime rime-data-luna-pinyin libfcitx5config-dev libfcitx5core-dev \
+            libboost-dev libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev \
+            python3 python3-dbus python3-gi xkb-data
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +76,7 @@ jobs:
 
       - name: Check shell syntax and test candidate layout
         run: |
+          test "$(uname -m)" = x86_64
           for script in scripts/*.sh package/*.sh; do
             bash -n "$script"
           done
@@ -59,10 +92,10 @@ jobs:
             .build/downloads/zrm.zip
           key: nova-release-downloads-${{ hashFiles('scripts/prepare-data.sh') }}
 
-      - name: Build engine, data and candidate panel
+      - name: Build release payload
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          scripts/build.sh --nova-panel
+          scripts/build.sh "$BUILD_MODE"
 
       - name: Check Rime integration and run Fcitx smoke tests
         run: |
@@ -72,4 +105,19 @@ jobs:
           python3 tests/ibus-smoke.py --with-rime
 
       - name: Verify install and upgrade
-        run: scripts/test-install.sh
+        run: scripts/test-install.sh "$BUILD_MODE"
+
+      - name: Package release installer
+        if: inputs.release_version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: scripts/package-release.sh "$RELEASE_VERSION" release
+
+      - name: Upload verified build output
+        if: inputs.release_version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nova-asset-${{ matrix.target }}
+          path: release/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error

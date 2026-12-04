@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+tag=${1:-}
+if [[ $# != 2 || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ || $(uname -m) != x86_64 ]]; then
+    printf 'Usage: %s vX.Y.Z-rc.N OUTPUT_DIRECTORY (x86_64)\n' "$0" >&2
+    exit 2
+fi
+
+. /etc/os-release
+case "$ID/${VERSION_ID:-rolling}" in
+    arch/*) target=arch; version=rolling; mode=--nova-panel ;;
+    ubuntu/26.04) target=ubuntu-26.04; version=$VERSION_ID; mode=--standard-panel ;;
+    debian/13) target=debian-13; version=$VERSION_ID; mode=--standard-panel ;;
+    *) printf 'Unsupported build system: %s\n' "${PRETTY_NAME:-$ID}" >&2; exit 1 ;;
+esac
+
+build="$root/.build"
+if [[ ! -s "$build/stage/lib/libnova.so" || ! -s "$build/nova-data/build/nova.prism.bin" ||
+      ! -s "$build/nova-data/nova_lm/gpt2.gguf" ||
+      ( "$mode" == --nova-panel &&
+        ( ! -s "$build/stage/lib/libnova-classicui.so" || ! -s "$build/stage/classicui.conf" ) ) ]]; then
+    printf 'Build the release payload first with scripts/build.sh %s\n' "$mode" >&2
+    exit 1
+fi
+
+mkdir -p -- "$2"
+output=$(cd -- "$2" && pwd)
+temp=$(mktemp -d "$output/.nova-package.XXXXXX")
+trap 'python3 -c '\''import shutil,sys; shutil.rmtree(sys.argv[1])'\'' "$temp"' EXIT
+name="nova-linux-$tag-$target-x86_64"
+bundle="$temp/$name"
+mkdir -p "$bundle"/{.build/stage/lib,package,data,docs,licenses,resources/brand}
+install -m755 "$root/package/install.sh" "$bundle/package/install.sh"
+cat >"$bundle/install.sh" <<'INSTALLER'
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+exec "$root/package/install.sh" "$@"
+INSTALLER
+chmod +x "$bundle/install.sh"
+printf '%s %s %s\n' "$ID" "$version" "$mode" >"$bundle/package/target"
+printf '%s\n' "$tag" >"$bundle/VERSION"
+install -m644 "$root/package/README.md" "$bundle/README.md"
+install -m644 "$root/"{LICENSE.txt,CHANGELOG.md} "$bundle/"
+install -m644 "$root/docs/compatibility.md" "$bundle/docs/"
+install -m644 "$root/data/"{nova.conf,nova-zrm.conf,nova-addon.conf.in} "$bundle/data/"
+install -m644 "$root/resources/brand/xingyu-512.png" "$bundle/resources/brand/"
+install -m755 "$build/stage/lib/libnova.so" "$bundle/.build/stage/lib/"
+if [[ -f "$build/stage/lib/private/libleveldb.so.1" ]]; then
+    install -Dm755 "$build/stage/lib/private/libleveldb.so.1" "$bundle/.build/stage/lib/private/libleveldb.so.1"
+fi
+if [[ "$mode" == --nova-panel ]]; then
+    install -m755 "$build/stage/lib/libnova-classicui.so" "$bundle/.build/stage/lib/"
+    install -m644 "$build/stage/classicui.conf" "$bundle/.build/stage/"
+    install -m644 "$root/.deps/fcitx5/LICENSES/LGPL-2.1-or-later.txt" "$bundle/licenses/fcitx5.txt"
+fi
+cp -R -- "$build/nova-data" "$bundle/.build/"
+for dependency in librime librime-lua ggml rime-prelude; do
+    install -m644 "$root/.deps/$dependency/LICENSE" "$bundle/licenses/$dependency.txt"
+done
+install -m644 "$root/.deps/lua-thirdparty/lua5.4/lua.h" "$bundle/licenses/lua-header.txt"
+install -m644 "$root/.deps/librime/include/COPYING.darts-clone" "$bundle/licenses/darts-clone.txt"
+install -m644 "$build/downloads/SHA256SUMS" "$bundle/licenses/nova-model-SHA256SUMS"
+
+tar -C "$temp" -czf "$temp/$name.tar.gz" "$name"
+mv -f -- "$temp/$name.tar.gz" "$output/"
+printf '%s\n' "$output/$name.tar.gz"

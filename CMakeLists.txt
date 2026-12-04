@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
-project(nova-linux LANGUAGES C CXX)
+project(nova-linux VERSION 0.2.0 LANGUAGES C CXX)
 
 include(CTest)
-find_package(Fcitx5Core 5.1.23 REQUIRED)
+find_package(Fcitx5Core 5.1.12 REQUIRED)
 find_package(Fcitx5Config REQUIRED)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -33,6 +33,7 @@ target_include_directories(nova-layout PUBLIC "${NOVA_UI}/include")
 target_compile_options(nova-layout PRIVATE -ffp-contract=off)
 
 add_library(nova-rime STATIC sources/rime-runtime.cpp)
+target_compile_definitions(nova-rime PRIVATE NOVA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(nova-rime PRIVATE rime-static)
 target_include_directories(nova-rime PUBLIC sources "${NOVA_DEPS}/librime/src")
 

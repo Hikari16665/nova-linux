@@ -1,6 +1,6 @@
 # 从源码构建与安装
 
-本仓库在 Arch 系 x86_64、支持 AVX2 的机器上构建，已验证 Fcitx 5.1.23 和 KDE Plasma Wayland。构建工具会下载并校验 Nova 模型与词库，然后在本机编译字典。
+支持 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 系统，CPU 需支持 AVX2。预编译安装包的使用方式见 [发布包说明](package/README.md)。从源码构建时，工具会下载并校验 Nova 模型与词库，然后在本机编译字典。
 
 ## 安装构建依赖
 
@@ -15,6 +15,14 @@ sudo pacman -S --needed base-devel cmake git curl unzip python \
   libxkbcommon-x11 libxkbfile iso-codes xkeyboard-config
 ```
 
+在 Ubuntu 26.04 LTS 和 Debian 13 上，使用系统 Fcitx 5 的普通候选窗。
+
+```bash
+sudo apt install build-essential ca-certificates cmake curl git unzip python3 \
+  fcitx5 libfcitx5core-dev libfcitx5config-dev libboost-dev \
+  libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev pkg-config
+```
+
 ## 构建
 
 ```bash
@@ -26,7 +34,7 @@ scripts/test.sh
 
 构建时会自动初始化 `librime` 子模块。依赖的构建副本和生成文件分别保存在 `.deps/` 和 `.build/`。可用 `NOVA_JOBS` 调整并行数，用 `NOVA_DEP_PREFIX` 指定额外的 CMake 依赖目录。各模块的位置见 [项目目录](docs/project-layout.md)。
 
-如需使用 Fcitx 5 自带的普通候选窗，构建和安装时使用 `--standard-panel`。这种模式只需要上面前两行列出的构建依赖。
+Ubuntu 和 Debian 的构建与安装命令使用 `--standard-panel`。Arch 上也可以用这个选项，仅需安装依赖列表前两行中的包。
 
 ## 安装和升级
 

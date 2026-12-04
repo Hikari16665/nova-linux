@@ -4,13 +4,13 @@
 
 Nova 星语输入法的社区 Linux 移植，基于 Fcitx 5，已在 KDE Plasma Wayland 下验证。包含全拼和自然码双拼，使用上游约 116 MB 的 GPT‑2 模型，在本机逐键给整句候选重新打分。彩色候选窗复用 `nova-ui` 的分块、排版、主题和改词逻辑，位置由 Fcitx 5 和 KWin 处理。
 
-当前构建针对 Arch 系 x86_64、AVX2 和 Fcitx 5.1.23。其他发行版和桌面环境需要另行验证。
+支持 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 系统，CPU 需支持 AVX2。Arch 安装包使用 Nova 彩色候选窗，Ubuntu 和 Debian 安装包使用 Fcitx 5 普通候选窗。
 
 [安装说明](INSTALL.md) · [更新记录](CHANGELOG.md) · [GPL-3.0](LICENSE.txt)
 
 ## 安装
 
-目前提供源码构建。按[安装说明](INSTALL.md)构建并安装后，在 Fcitx 5 中启用 Nova。
+从 [GitHub Releases](https://github.com/Hikari16665/nova-linux/releases) 下载对应系统的安装包，按[发布包说明](package/README.md)校验并解压，运行 `./install.sh`。也可以按[源码构建说明](INSTALL.md)本地编译。安装后在 Fcitx 5 中启用 Nova。
 
 ## 使用
 

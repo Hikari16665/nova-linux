@@ -13,7 +13,7 @@
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
-#include <fcitx-utils/standardpaths.h>
+#include <fcitx-utils/standardpath.h>
 #include <fcitx-utils/utf8.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
@@ -36,8 +36,8 @@ using namespace fcitx;
 constexpr int rimeReleaseMask = 1 << 30;
 
 std::filesystem::path sharedData() {
-    auto schema = StandardPaths::global().locate(StandardPathsType::PkgData,
-                                                 "nova-data/nova.schema.yaml");
+    auto schema = StandardPath::global().locate(StandardPath::Type::PkgData,
+                                                "nova-data/nova.schema.yaml");
     if (schema.empty()) {
         throw std::runtime_error("Nova 的共享方案目录无法找到");
     }
@@ -45,7 +45,7 @@ std::filesystem::path sharedData() {
 }
 
 std::filesystem::path userData() {
-    return StandardPaths::global().userDirectory(StandardPathsType::PkgData) /
+    return std::filesystem::path(StandardPath::global().userDirectory(StandardPath::Type::PkgData)) /
            "nova";
 }
 

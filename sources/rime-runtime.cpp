@@ -17,7 +17,7 @@ RimeRuntime::RimeRuntime(const std::filesystem::path &sharedData,
     traits.user_data_dir = userData.c_str();
     traits.distribution_name = "Nova 星语";
     traits.distribution_code_name = "nova-linux";
-    traits.distribution_version = "0.1.0";
+    traits.distribution_version = NOVA_VERSION;
     traits.app_name = "rime.nova-linux";
     api_->setup(&traits);
     api_->initialize(&traits);

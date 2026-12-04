@@ -94,6 +94,7 @@ def verify_input(bus, with_rime):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--with-rime", action="store_true", help="also test the installed fcitx5-rime add-on")
+    parser.add_argument("--installer", type=Path, help="install an extracted release bundle using its default mode")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     DBusGMainLoop(set_as_default=True)
@@ -119,7 +120,8 @@ def main():
                    XDG_SESSION_TYPE="wayland", XDG_CURRENT_DESKTOP="GNOME")
         for name in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "IBUS_ADDRESS"):
             env.pop(name, None)
-        subprocess.run([root / "scripts/install.sh", "--standard-panel"], env=env, check=True)
+        installer = [args.installer.resolve()] if args.installer else [root / "scripts/install.sh", "--standard-panel"]
+        subprocess.run(installer, env=env, check=True)
         with start_process("dbus-daemon", "--session", "--nofork", "--print-address=1",
                            stdout=subprocess.PIPE, text=True) as daemon:
             address = daemon.stdout.readline().strip()

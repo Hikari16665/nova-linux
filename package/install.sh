@@ -4,7 +4,26 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 build="$root/.build"
 data_dir=${FCITX_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fcitx5}
 runtime="$data_dir/nova-runtime"
-mode=${1:---nova-panel}
+default_mode=--nova-panel
+if [[ -f "$root/package/target" ]]; then
+    read -r target version default_mode <"$root/package/target"
+    . /etc/os-release
+    if [[ $(uname -m) != x86_64 || "$ID" != "$target" ||
+          ( "$version" != rolling && "${VERSION_ID:-}" != "$version" ) ]]; then
+        printf 'This package requires %s %s on x86_64. Detected %s.\n' \
+            "$target" "$version" "${PRETTY_NAME:-$ID} ($(uname -m))" >&2
+        exit 1
+    fi
+    if ! command -v fcitx5 >/dev/null; then
+        printf 'Install Fcitx 5 and the runtime dependencies in README.md first.\n' >&2
+        exit 1
+    fi
+    if ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]avx2([[:space:]]|$)' /proc/cpuinfo; then
+        printf 'This build requires AVX2 CPU support.\n' >&2
+        exit 1
+    fi
+fi
+mode=${1:-$default_mode}
 case "$mode" in
     --nova-panel|--standard-panel) ;;
     *) printf 'Usage: %s [--nova-panel|--standard-panel]\n' "$0" >&2; exit 2 ;;
@@ -23,6 +42,21 @@ if [[ ! -f "$engine" || ! -f "$schema" ||
         ( ! -f "$panel" || ! -f "$build/stage/classicui.conf" ) ) ]]; then
     printf 'Build the requested version first with scripts/build.sh %s\n' "$mode" >&2
     exit 1
+fi
+
+if [[ -f "$root/package/target" ]]; then
+    modules=("$engine")
+    if [[ "$mode" == --nova-panel ]]; then
+        modules+=("$panel")
+    fi
+    for module in "${modules[@]}"; do
+        if ! dependencies=$(LD_LIBRARY_PATH="$build/stage/lib/private${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+                ldd -r "$module" 2>&1) ||
+           grep -Eq 'not found|undefined symbol' <<<"$dependencies"; then
+            printf '%s\nInstall the runtime dependencies in README.md and try again.\n' "$dependencies" >&2
+            exit 1
+        fi
+    done
 fi
 
 mkdir -p "$runtime" "$data_dir/addon" "$data_dir/inputmethod"
