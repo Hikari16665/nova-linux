@@ -4,10 +4,20 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 src="$root/.deps/fcitx5"
 build="$root/.build"
 prefix=${1:-}
-patch="$root/patches/fcitx-classicui.patch"
+patch="$root/nova-ui/linux/classicui.patch"
 
 if ! git -C "$src" apply --reverse --check "$patch" 2>/dev/null; then
-    git -C "$src" apply "$patch"
+    cmake_file=src/ui/classic/CMakeLists.txt
+    # Replace the old path patch in existing build checkouts.
+    if [[ $(git -C "$src" hash-object "$cmake_file") == 75032bd74d50e44e4b3394210f511eb04b936afb ]] &&
+       git -C "$src" apply --reverse --check --exclude="$cmake_file" "$patch" 2>/dev/null; then
+        git -C "$src" restore --source=HEAD -- "$cmake_file"
+    fi
+    if git -C "$src" apply --reverse --check --exclude="$cmake_file" "$patch" 2>/dev/null; then
+        git -C "$src" apply --include="$cmake_file" "$patch"
+    else
+        git -C "$src" apply "$patch"
+    fi
 fi
 
 if [[ -n "$prefix" && -d "$prefix/share/pkgconfig" ]]; then

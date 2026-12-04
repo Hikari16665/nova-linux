@@ -19,8 +19,8 @@ set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "Skip ggml examples")
 set(GGML_BACKEND_DL OFF CACHE BOOL "Compile the CPU backend into ggml")
 
 set(NOVA_DEPS "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Directory containing the pinned upstream sources")
-set(NOVA_UPSTREAM "${NOVA_DEPS}/nova-macos")
-set(NOVA_UI "${NOVA_UPSTREAM}/nova-ui")
+set(NOVA_LM_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/nova-lm")
+set(NOVA_UI "${CMAKE_CURRENT_SOURCE_DIR}/nova-ui")
 
 add_subdirectory("${NOVA_DEPS}/ggml" ggml EXCLUDE_FROM_ALL)
 add_subdirectory("${NOVA_DEPS}/librime" librime EXCLUDE_FROM_ALL)
@@ -32,22 +32,22 @@ add_library(nova-layout STATIC
 target_include_directories(nova-layout PUBLIC "${NOVA_UI}/include")
 target_compile_options(nova-layout PRIVATE -ffp-contract=off)
 
-add_library(nova-rime STATIC src/rime-runtime.cpp)
+add_library(nova-rime STATIC sources/rime-runtime.cpp)
 target_link_libraries(nova-rime PRIVATE rime-static)
-target_include_directories(nova-rime PUBLIC src "${NOVA_DEPS}/librime/src")
+target_include_directories(nova-rime PUBLIC sources "${NOVA_DEPS}/librime/src")
 
-add_library(nova MODULE src/engine.cpp "${NOVA_UI}/src/rime_glue.cc")
+add_library(nova MODULE sources/engine.cpp "${NOVA_UI}/src/rime_glue.cc")
 target_link_libraries(nova PRIVATE Fcitx5::Core Fcitx5::Config nova-rime nova-layout)
 target_link_options(nova PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:-z,defs" "LINKER:-z,nodelete")
 target_compile_options(nova PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 set_target_properties(nova PROPERTIES INSTALL_RPATH "$ORIGIN/private")
 
-add_executable(nova-deploy src/deploy.cpp)
+add_executable(nova-deploy sources/deploy.cpp)
 target_link_libraries(nova-deploy PRIVATE nova-rime)
 
 if(BUILD_TESTING)
     add_executable(nova-smoke tests/fcitx-smoke.cpp)
-    target_include_directories(nova-smoke PRIVATE src)
+    target_include_directories(nova-smoke PRIVATE sources)
     target_link_libraries(nova-smoke PRIVATE Fcitx5::Core nova-layout)
 endif()
 

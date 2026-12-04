@@ -1,5 +1,5 @@
 diff --git a/src/ui/classic/CMakeLists.txt b/src/ui/classic/CMakeLists.txt
-index e377f43..75032bd 100644
+index e377f43..96d0a76 100644
 --- a/src/ui/classic/CMakeLists.txt
 +++ b/src/ui/classic/CMakeLists.txt
 @@ -35,6 +35,18 @@ add_fcitx5_addon(classicui
@@ -7,13 +7,13 @@ index e377f43..75032bd 100644
      )
  
 +if (NOVA_PORT)
-+    set(NOVA_UI "${NOVA_PORT}/.deps/nova-macos/nova-ui")
++    set(NOVA_UI "${NOVA_PORT}/nova-ui")
 +    target_sources(classicui PRIVATE
-+        "${NOVA_PORT}/src/classic-panel.cpp"
++        "${NOVA_UI}/linux/classic-panel.cpp"
 +        "${NOVA_UI}/src/model.cc"
 +        "${NOVA_UI}/src/layout.cc"
 +        "${NOVA_UI}/src/theme.cc")
-+    target_include_directories(classicui PRIVATE "${NOVA_PORT}/src" "${NOVA_UI}/include")
++    target_include_directories(classicui PRIVATE "${NOVA_PORT}/sources" "${NOVA_UI}/linux" "${NOVA_UI}/include")
 +    target_compile_options(classicui PRIVATE -ffp-contract=off)
 +    set_target_properties(classicui PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "")
 +endif()

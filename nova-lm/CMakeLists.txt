@@ -1,4 +1,4 @@
-add_library(rime-nova-lm-objs OBJECT "${NOVA_UPSTREAM}/nova-lm/nova_lm.cc")
+add_library(rime-nova-lm-objs OBJECT "${NOVA_LM_SOURCE_DIR}/nova_lm.cc")
 target_link_libraries(rime-nova-lm-objs PRIVATE ggml::ggml)
 target_compile_features(rime-nova-lm-objs PRIVATE cxx_std_17)
 target_compile_definitions(rime-nova-lm-objs PRIVATE NOVA_EMBEDDED_GGML)

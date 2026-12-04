@@ -18,13 +18,13 @@ sudo pacman -S --needed base-devel cmake git curl unzip python \
 ## 构建
 
 ```bash
-git clone https://github.com/Hikari16665/nova-linux.git
+git clone --recurse-submodules https://github.com/Hikari16665/nova-linux.git
 cd nova-linux
 scripts/build.sh --nova-panel
 scripts/test.sh
 ```
 
-依赖源码和生成文件分别保存在 `.deps/` 和 `.build/`。可用 `NOVA_JOBS` 调整并行数，用 `NOVA_DEP_PREFIX` 指定额外的 CMake 依赖目录。
+构建时会自动初始化 `librime` 子模块。依赖的构建副本和生成文件分别保存在 `.deps/` 和 `.build/`。可用 `NOVA_JOBS` 调整并行数，用 `NOVA_DEP_PREFIX` 指定额外的 CMake 依赖目录。各模块的位置见 [项目目录](docs/project-layout.md)。
 
 如需使用 Fcitx 5 自带的普通候选窗，构建和安装时使用 `--standard-panel`。这种模式只需要上面前两行列出的构建依赖。
 
