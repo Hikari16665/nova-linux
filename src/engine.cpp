@@ -1,0 +1,423 @@
+#include "panel-interface.h"
+#include "rime-runtime.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/key.h>
+#include <fcitx-utils/log.h>
+#include <fcitx-utils/standardpaths.h>
+#include <fcitx-utils/utf8.h>
+#include <fcitx/addonfactory.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/event.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputcontextmanager.h>
+#include <fcitx/inputcontextproperty.h>
+#include <fcitx/inputmethodengine.h>
+#include <fcitx/inputmethodentry.h>
+#include <fcitx/inputpanel.h>
+#include <fcitx/instance.h>
+#include <nova_ui_rime.h>
+
+namespace nova {
+namespace {
+
+using namespace fcitx;
+
+
+constexpr int rimeReleaseMask = 1 << 30;
+
+std::filesystem::path sharedData() {
+    auto schema = StandardPaths::global().locate(StandardPathsType::PkgData,
+                                                 "nova-data/nova.schema.yaml");
+    if (schema.empty()) {
+        throw std::runtime_error("Nova 的共享方案目录无法找到");
+    }
+    return std::filesystem::canonical(schema).parent_path();
+}
+
+std::filesystem::path userData() {
+    return StandardPaths::global().userDirectory(StandardPathsType::PkgData) /
+           "nova";
+}
+
+class State final : public InputContextProperty {
+public:
+    explicit State(RimeApi &api) : api_(api) {}
+    ~State() override {
+        if (session) {
+            api_.destroy_session(session);
+        }
+    }
+
+    RimeSessionId session = 0;
+    std::shared_ptr<const NovaUIContent> content;
+
+private:
+    RimeApi &api_;
+};
+
+class Nova;
+
+class Candidate final : public CandidateWord {
+public:
+    Candidate(Nova &engine, const RimeCandidate &candidate, int index)
+        : CandidateWord(Text(candidate.text)), engine_(engine), index_(index) {
+        if (candidate.comment) {
+            setComment(Text(candidate.comment));
+        }
+    }
+    void select(InputContext *ic) const override;
+
+private:
+    Nova &engine_;
+    int index_;
+};
+
+std::string candidateLabel(const RimeContext &context, int index) {
+    const auto &menu = context.menu;
+    if (RIME_STRUCT_HAS_MEMBER(context, context.select_labels) &&
+        context.select_labels && index < menu.page_size &&
+        context.select_labels[index]) {
+        return context.select_labels[index];
+    }
+    const std::string_view keys = menu.select_keys ? menu.select_keys : "";
+    if (static_cast<std::size_t>(index) < keys.size()) {
+        return std::string(1, keys[index]);
+    }
+    return std::to_string((index + 1) % 10);
+}
+
+class CandidatePage final : public CandidateList, public PageableCandidateList {
+public:
+    CandidatePage(Nova &engine, InputContext *ic, const RimeContext &context)
+        : engine_(engine), ic_(ic), page_(context.menu.page_no),
+          last_(context.menu.is_last_page),
+          cursor_(context.menu.highlighted_candidate_index) {
+        setPageable(this);
+        for (int i = 0; i < context.menu.num_candidates; ++i) {
+            words_.push_back(std::make_unique<Candidate>(engine, context.menu.candidates[i], i));
+            labels_.emplace_back(candidateLabel(context, i) + " ");
+        }
+    }
+
+    const Text &label(int index) const override { return labels_.at(index); }
+    const CandidateWord &candidate(int index) const override { return *words_.at(index); }
+    int size() const override { return static_cast<int>(words_.size()); }
+    int cursorIndex() const override { return cursor_; }
+    CandidateLayoutHint layoutHint() const override { return CandidateLayoutHint::NotSet; }
+    bool hasPrev() const override { return page_ > 0; }
+    bool hasNext() const override { return !last_; }
+    bool usedNextBefore() const override { return hasPrev(); }
+    int currentPage() const override { return page_; }
+    void prev() override;
+    void next() override;
+
+private:
+    Nova &engine_;
+    InputContext *ic_;
+    int page_;
+    bool last_;
+    int cursor_;
+    std::vector<std::unique_ptr<Candidate>> words_;
+    std::vector<Text> labels_;
+};
+
+int utf16Position(std::string_view text, int byte) {
+    int position = 0;
+    const auto end = std::clamp(byte, 0, static_cast<int>(text.size()));
+    for (int i = 0; i < end; ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if ((c & 0xc0) != 0x80) {
+            position += c >= 0xf0 ? 2 : 1;
+        }
+    }
+    return position;
+}
+
+std::shared_ptr<const NovaUIContent> makeContent(RimeApi &api, RimeSessionId session,
+                                                  const RimeContext &context) {
+    if (!context.composition.length && !context.menu.num_candidates) {
+        return {};
+    }
+
+    std::vector<std::string> labels;
+    std::vector<const char *> labelPointers, texts, comments;
+    for (int i = 0; i < context.menu.num_candidates; ++i) {
+        labels.push_back(candidateLabel(context, i));
+        texts.push_back(context.menu.candidates[i].text);
+        comments.push_back(context.menu.candidates[i].comment);
+    }
+    for (const auto &label : labels) {
+        labelPointers.push_back(label.c_str());
+    }
+
+    const std::string_view preedit = context.composition.preedit
+                                   ? context.composition.preedit : "";
+    NovaUIAssembleInput input{};
+    input.page_no = context.menu.page_no;
+    input.highlighted = context.menu.highlighted_candidate_index;
+    input.num_candidates = context.menu.num_candidates;
+    input.preedit = context.composition.preedit;
+    input.sel_location = utf16Position(preedit, context.composition.sel_start);
+    input.sel_length = utf16Position(preedit, context.composition.sel_end) -
+                       input.sel_location;
+    input.count = context.menu.num_candidates;
+    input.texts = texts.data();
+    input.comments = comments.data();
+    input.labels = labelPointers.data();
+    input.label_count = static_cast<int>(labels.size());
+    std::shared_ptr<NovaUIContentHandle> owner(
+        nova_ui_rime_assemble(&api, session, &input), nova_ui_content_free);
+    const auto *view = owner ? nova_ui_content_view(owner.get()) : nullptr;
+    return {std::move(owner), view};
+}
+
+class Nova final : public InputMethodEngineV2 {
+public:
+    explicit Nova(Instance *instance)
+        : instance_(instance), runtime_(sharedData(), userData()),
+          api_(runtime_.api()), stateFactory_([this](InputContext &) {
+              return new State(api_);
+          }) {
+        instance_->inputContextManager().registerProperty("nova-state", &stateFactory_);
+        api_.start_maintenance(False);
+        focusOut_ = instance_->watchEvent(EventType::InputContextFocusOut,
+                                           EventWatcherPhase::Default, [this](Event &event) {
+            auto *ic = static_cast<InputContextEvent &>(event).inputContext();
+            clear(ic);
+        });
+    }
+
+    ~Nova() override {
+        focusOut_.reset();
+        stateFactory_.unregister();
+    }
+
+    void activate(const InputMethodEntry &entry, InputContextEvent &event) override {
+        auto *ic = event.inputContext();
+        if (!sensitive(ic)) {
+            ensureSession(ic, entry.uniqueName() == "nova");
+        }
+    }
+
+    void deactivate(const InputMethodEntry &, InputContextEvent &event) override {
+        clear(event.inputContext());
+    }
+
+    void reset(const InputMethodEntry &, InputContextEvent &event) override {
+        clear(event.inputContext());
+    }
+
+    void keyEvent(const InputMethodEntry &entry, KeyEvent &event) override {
+        auto *ic = event.inputContext();
+        if (sensitive(ic)) {
+            return;
+        }
+        const auto session = ensureSession(ic, entry.uniqueName() == "nova");
+        if (!session) {
+            return;
+        }
+
+        auto states = event.rawKey().states() &
+                      KeyStates{KeyState::Mod1, KeyState::CapsLock, KeyState::Shift,
+                                KeyState::Ctrl, KeyState::Super};
+        if (states.test(KeyState::Super)) {
+            states |= KeyState::Super2;
+        }
+        auto mask = static_cast<std::uint32_t>(states);
+        if (event.isRelease()) {
+            mask |= rimeReleaseMask;
+        }
+
+        if (api_.process_key(session, event.rawKey().sym(), mask)) {
+            event.filterAndAccept();
+        }
+        consumeCommit(ic, session);
+        update(ic, session);
+    }
+
+    std::string subMode(const InputMethodEntry &, InputContext &ic) override {
+        const auto session = state(&ic).session;
+        if (!session) {
+            return {};
+        }
+        return api_.get_option(session, "ascii_mode") ? "英" : "中";
+    }
+
+    std::shared_ptr<const NovaUIContent> content(InputContext *ic) {
+        return state(ic).content;
+    }
+
+    bool modelReady(InputContext *ic) {
+        const auto session = state(ic).session;
+        char ready[4]{};
+        return session && api_.get_property(session, "nova_lm_ready", ready, sizeof(ready)) &&
+               ready[0] == '1' && ready[1] == '\0';
+    }
+
+    void panelAction(InputContext *ic, NovaUIActionKind kind, int value) {
+        const auto session = state(ic).session;
+        if (!session || !ic->hasFocus() || sensitive(ic)) {
+            return;
+        }
+        switch (kind) {
+        case NOVA_ACTION_SELECT:
+            nova_ui_rime_select_candidate(&api_, session, value);
+            break;
+        case NOVA_ACTION_PIN:
+            nova_ui_rime_pin_alternative(&api_, session, value);
+            break;
+        case NOVA_ACTION_FOCUS:
+        case NOVA_ACTION_CURSOR:
+            nova_ui_rime_move_cursor(&api_, session, value);
+            break;
+        case NOVA_ACTION_LETTER:
+            nova_ui_rime_move_letter_cursor(&api_, session, value);
+            break;
+        }
+        consumeCommit(ic, session);
+        update(ic, session);
+    }
+
+    void page(InputContext *ic, bool up) {
+        const auto session = state(ic).session;
+        if (session && ic->hasFocus() && !sensitive(ic) &&
+            nova_ui_rime_turn_page(&api_, session, up)) {
+            consumeCommit(ic, session);
+            update(ic, session);
+        }
+    }
+
+    FCITX_ADDON_EXPORT_FUNCTION(Nova, content);
+    FCITX_ADDON_EXPORT_FUNCTION(Nova, panelAction);
+    FCITX_ADDON_EXPORT_FUNCTION(Nova, page);
+    FCITX_ADDON_EXPORT_FUNCTION(Nova, modelReady);
+
+private:
+    static bool sensitive(InputContext *ic) {
+        return ic->capabilityFlags().testAny(CapabilityFlag::PasswordOrSensitive);
+    }
+
+    State &state(InputContext *ic) { return *ic->propertyFor(&stateFactory_); }
+
+    RimeSessionId ensureSession(InputContext *ic, bool quanpin) {
+        if (api_.is_maintenance_mode()) {
+            return 0;
+        }
+
+        auto &current = state(ic);
+        if (!current.session) {
+            const auto session = api_.create_session();
+            if (!session) {
+                return 0;
+            }
+            if (!api_.select_schema(session, "nova")) {
+                api_.destroy_session(session);
+                FCITX_WARN() << "Nova 方案尚未部署";
+                return 0;
+            }
+            current.session = session;
+        }
+        const auto session = current.session;
+        if (api_.get_option(session, "quanpin") != quanpin ||
+            api_.get_option(session, "zrm") == quanpin) {
+            api_.set_option(session, "flypy", False);
+            api_.set_option(session, "mspy", False);
+            api_.set_option(session, "sogou", False);
+            api_.set_option(session, "zrm", !quanpin);
+            api_.set_option(session, "quanpin", quanpin);
+        }
+        return session;
+    }
+
+    void consumeCommit(InputContext *ic, RimeSessionId session) {
+        RIME_STRUCT(RimeCommit, commit);
+        if (api_.get_commit(session, &commit)) {
+            if (commit.text) {
+                ic->commitString(commit.text);
+            }
+            api_.free_commit(&commit);
+            instance_->resetCompose(ic);
+        }
+    }
+
+    void clear(InputContext *ic) {
+        auto &current = state(ic);
+        if (!current.session) {
+            return;
+        }
+        api_.clear_composition(current.session);
+        api_.set_property(current.session, "nova_lm_reset", "1");
+        current.content.reset();
+        ic->inputPanel().reset();
+        instance_->resetCompose(ic);
+        ic->updatePreedit();
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    }
+
+    void update(InputContext *ic, RimeSessionId session) {
+        auto &panel = ic->inputPanel();
+        auto &current = state(ic);
+        panel.reset();
+        current.content.reset();
+        RIME_STRUCT(RimeContext, context);
+        if (api_.get_context(session, &context)) {
+            current.content = makeContent(api_, session, context);
+            if (context.composition.length && context.composition.preedit) {
+                const auto &composition = context.composition;
+                const std::string raw(composition.preedit);
+                panel.setPreedit(Text(raw));
+                if (ic->capabilityFlags().test(CapabilityFlag::Preedit)) {
+                    const char *preview = context.commit_text_preview;
+                    if (!preview || !*preview) {
+                        preview = raw.c_str();
+                    }
+                    Text client(preview, TextFormatFlag::Underline);
+                    // Keep the popup anchored at the start of the composition.
+                    client.setCursor(0);
+                    panel.setClientPreedit(client);
+                }
+            }
+            if (context.menu.num_candidates > 0) {
+                panel.setCandidateList(std::make_unique<CandidatePage>(*this, ic, context));
+            }
+            api_.free_context(&context);
+        }
+        ic->updatePreedit();
+        ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+    }
+
+    Instance *instance_;
+    RimeRuntime runtime_;
+    RimeApi &api_;
+    FactoryFor<State> stateFactory_;
+    std::unique_ptr<HandlerTableEntry<EventHandler>> focusOut_;
+};
+
+void Candidate::select(InputContext *ic) const {
+    engine_.panelAction(ic, NOVA_ACTION_SELECT, index_);
+}
+
+void CandidatePage::prev() { engine_.page(ic_, true); }
+void CandidatePage::next() { engine_.page(ic_, false); }
+
+class NovaFactory final : public AddonFactory {
+public:
+    AddonInstance *create(AddonManager *manager) override {
+        return new Nova(manager->instance());
+    }
+};
+
+} // namespace
+} // namespace nova
+
+FCITX_ADDON_FACTORY_V2(nova, nova::NovaFactory)

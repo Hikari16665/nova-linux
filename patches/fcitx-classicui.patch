@@ -1,0 +1,147 @@
+diff --git a/src/ui/classic/CMakeLists.txt b/src/ui/classic/CMakeLists.txt
+index e377f43..75032bd 100644
+--- a/src/ui/classic/CMakeLists.txt
++++ b/src/ui/classic/CMakeLists.txt
+@@ -35,6 +35,18 @@ add_fcitx5_addon(classicui
+     classicui.cpp window.cpp theme.cpp inputwindow.cpp plasmathemewatchdog.cpp colorhelper.cpp ${CLASSICUI_SRCS}
+     )
+ 
++if (NOVA_PORT)
++    set(NOVA_UI "${NOVA_PORT}/.deps/nova-macos/nova-ui")
++    target_sources(classicui PRIVATE
++        "${NOVA_PORT}/src/classic-panel.cpp"
++        "${NOVA_UI}/src/model.cc"
++        "${NOVA_UI}/src/layout.cc"
++        "${NOVA_UI}/src/theme.cc")
++    target_include_directories(classicui PRIVATE "${NOVA_PORT}/src" "${NOVA_UI}/include")
++    target_compile_options(classicui PRIVATE -ffp-contract=off)
++    set_target_properties(classicui PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "")
++endif()
++
+ if (ENABLE_X11)
+ target_compile_definitions(classicui PRIVATE -DFCITX_XCB_EWMH)
+ endif()
+diff --git a/src/ui/classic/classicui.h b/src/ui/classic/classicui.h
+index d8a515c..1e56f8e 100644
+--- a/src/ui/classic/classicui.h
++++ b/src/ui/classic/classicui.h
+@@ -233,6 +233,7 @@ public:
+     void suspend() override;
+     void resume() override;
+     bool suspended() const { return suspended_; }
++    bool darkAppearance() const { return isDark_; }
+     bool available() override { return true; }
+     void update(UserInterfaceComponent component,
+                 InputContext *inputContext) override;
+diff --git a/src/ui/classic/inputwindow.cpp b/src/ui/classic/inputwindow.cpp
+index 3f05155..2affde8 100644
+--- a/src/ui/classic/inputwindow.cpp
++++ b/src/ui/classic/inputwindow.cpp
+@@ -44,6 +44,7 @@
+ #include "classicui.h"
+ #include "common.h"
+ #include "theme.h"
++#include "panel-interface.h"
+ 
+ namespace fcitx::classicui {
+ 
+@@ -341,6 +342,7 @@ void InputWindow::setTextToLayout(
+ 
+ std::pair<int, int> InputWindow::update(InputContext *inputContext) {
+     hoverIndex_ = -1;
++    novaPanel_.reset();
+     if ((parent_->suspended() &&
+          parent_->instance()->currentUI() != "kimpanel") ||
+         !inputContext) {
+@@ -359,6 +361,22 @@ std::pair<int, int> InputWindow::update(InputContext *inputContext) {
+     auto *instance = parent_->instance();
+     auto &inputPanel = inputContext->inputPanel();
+     inputContext_ = inputContext->watch();
++    const auto inputMethod = instance->inputMethod(inputContext);
++    if (inputMethod == "nova" || inputMethod == "nova-zrm") {
++        if (auto *engine = instance->addonManager().addon("nova", false)) {
++            if (auto content = engine->call<INova::content>(inputContext)) {
++                const auto size = novaPanel_.update(*content, context_.get(),
++                                                   parent_->darkAppearance());
++                if (novaPanel_.visible()) {
++                    visible_ = true;
++                    CLASSICUI_DEBUG() << "Nova panel " << size.first << "x" << size.second
++                                      << " for " << inputContext->frontendName()
++                                      << ", " << content->block_count << " blocks";
++                    return size;
++                }
++            }
++        }
++    }
+ 
+     cursor_ = -1;
+     Text preedit;
+@@ -515,6 +533,10 @@ std::pair<unsigned int, unsigned int> InputWindow::sizeHint() {
+ }
+ 
+ void InputWindow::paint(cairo_t *cr, double width, double height) {
++    if (novaPanel_.visible()) {
++        novaPanel_.paint(cr, context_.get());
++        return;
++    }
+     auto &theme = parent_->theme();
+     cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+     cairo_paint(cr);
+@@ -743,6 +765,14 @@ void InputWindow::click(int x, int y) {
+     if (!inputContext) {
+         return;
+     }
++    if (novaPanel_.visible()) {
++        if (const auto *hit = novaPanel_.hit(x, y)) {
++            if (auto *engine = parent_->instance()->addonManager().addon("nova", false)) {
++                engine->call<INova::panelAction>(inputContext, hit->action, hit->value);
++            }
++        }
++        return;
++    }
+     const auto candidateList = inputContext->inputPanel().candidateList();
+     if (!candidateList) {
+         return;
+@@ -781,6 +811,12 @@ void InputWindow::wheel(bool up) {
+     if (!inputContext) {
+         return;
+     }
++    if (novaPanel_.visible()) {
++        if (auto *engine = parent_->instance()->addonManager().addon("nova", false)) {
++            engine->call<INova::page>(inputContext, up);
++        }
++        return;
++    }
+     const auto candidateList = inputContext->inputPanel().candidateList();
+     if (!candidateList) {
+         return;
+@@ -821,6 +857,9 @@ int InputWindow::highlight() const {
+ }
+ 
+ bool InputWindow::hover(int x, int y) {
++    if (novaPanel_.visible()) {
++        return novaPanel_.hover(x, y);
++    }
+     bool needRepaint = false;
+ 
+     bool prevHovered = false;
+diff --git a/src/ui/classic/inputwindow.h b/src/ui/classic/inputwindow.h
+index 8b5610d..369e066 100644
+--- a/src/ui/classic/inputwindow.h
++++ b/src/ui/classic/inputwindow.h
+@@ -32,6 +32,7 @@
+ #include "fcitx/inputcontext.h"
+ #include "fcitx/text.h"
+ #include "common.h"
++#include "classic-panel.h"
+ 
+ namespace fcitx::classicui {
+ 
+@@ -133,6 +134,7 @@ protected:
+     void renderYogaNode(cairo_t *cr, YGNodeRef node);
+ 
+     ClassicUI *parent_;
++    nova::ClassicPanel novaPanel_;
+     GObjectUniquePtr<PangoFontMap> fontMap_;
+     double fontMapDefaultDPI_ = 96.0;
+     GObjectUniquePtr<PangoContext> context_;

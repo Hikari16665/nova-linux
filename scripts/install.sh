@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+build="$root/.build"
+data_dir=${FCITX_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/fcitx5}
+runtime="$data_dir/nova-runtime"
+mode=${1:---nova-panel}
+case "$mode" in
+    --nova-panel|--standard-panel) ;;
+    *) printf 'Usage: %s [--nova-panel|--standard-panel]\n' "$0" >&2; exit 2 ;;
+esac
+
+if [[ "$data_dir" != /* ]]; then
+    printf 'The Fcitx data path must be absolute: %s\n' "$data_dir" >&2
+    exit 1
+fi
+
+engine="$build/stage/lib/libnova.so"
+schema="$build/nova-data/build/nova.prism.bin"
+panel="$build/stage/lib/libnova-classicui.so"
+if [[ ! -f "$engine" || ! -f "$schema" ||
+      ( "$mode" == --nova-panel && ! -f "$panel" ) ]]; then
+    printf 'Build the requested version first with scripts/build.sh %s\n' "$mode" >&2
+    exit 1
+fi
+
+if [[ -e "$data_dir/addon/classicui.conf" ]] &&
+   ! grep -Fxq '# Managed by nova-linux' "$data_dir/addon/classicui.conf" &&
+   [[ "$mode" == --nova-panel ]]; then
+    printf 'A custom classicui.conf already exists at %s. Keep that config or use --standard-panel.\n' "$data_dir/addon/classicui.conf" >&2
+    exit 1
+fi
+
+if [[ -e "$data_dir/nova-data" && ! -L "$data_dir/nova-data" ]]; then
+    printf 'Move the existing Nova data directory before installing: %s\n' "$data_dir/nova-data" >&2
+    exit 1
+fi
+
+mkdir -p "$runtime" "$data_dir/addon" "$data_dir/inputmethod"
+exec {lock}>"$runtime/install.lock"
+flock "$lock"
+
+inputs=("$engine")
+if [[ "$mode" == --nova-panel ]]; then
+    inputs+=("$panel")
+fi
+if [[ -f "$build/stage/lib/private/libleveldb.so.1" ]]; then
+    inputs+=("$build/stage/lib/private/libleveldb.so.1")
+fi
+release_id=$(
+    {
+        sha256sum "${inputs[@]}"
+        find "$build/nova-data" -type f -print0 | sort -z | xargs -0 sha256sum
+    } | sha256sum | cut -d' ' -f1
+)
+release="$runtime/${release_id:0:16}"
+if [[ ! -d "$release" ]]; then
+    pending=$(mktemp -d -- "$runtime/.install.XXXXXX")
+    trap 'if [[ -d "$pending" ]]; then python3 -c '\''import shutil,sys; shutil.rmtree(sys.argv[1])'\'' "$pending"; fi' EXIT
+    mkdir -p "$pending/lib/private" "$pending/data"
+    cp -R -- "$build/nova-data/." "$pending/data/"
+    install -m 755 -- "$engine" "$pending/lib/libnova.so"
+    if [[ "$mode" == --nova-panel ]]; then
+        install -m 755 -- "$panel" "$pending/lib/libnova-classicui.so"
+    fi
+    if [[ -f "$build/stage/lib/private/libleveldb.so.1" ]]; then
+        install -m 755 -- "$build/stage/lib/private/libleveldb.so.1" "$pending/lib/private/libleveldb.so.1"
+    fi
+    mv -T -- "$pending" "$release"
+fi
+
+link="$runtime/.nova-data-link"
+ln -sfn -- "$release/data" "$link"
+mv -fT -- "$link" "$data_dir/nova-data"
+
+put() {
+    local source=$1 destination=$2 permissions=$3 temporary
+    temporary=$(mktemp -- "${destination}.XXXXXX")
+    install -m "$permissions" -- "$source" "$temporary"
+    mv -fT -- "$temporary" "$destination"
+}
+put "$root/data/nova.conf" "$data_dir/inputmethod/nova.conf" 644
+put "$root/data/nova-zrm.conf" "$data_dir/inputmethod/nova-zrm.conf" 644
+icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
+mkdir -p "$icons"
+put "$root/.deps/nova-macos/resources/brand/xingyu-512.png" "$icons/fcitx-nova.png" 644
+
+temporary=$(mktemp -- "$data_dir/addon/nova.conf.XXXXXX")
+while IFS= read -r line; do
+    printf '%s\n' "${line/@LIBRARY@/$release/lib/libnova}"
+done < "$root/data/nova-addon.conf.in" > "$temporary"
+chmod 644 "$temporary"
+mv -fT -- "$temporary" "$data_dir/addon/nova.conf"
+
+if [[ "$mode" == --nova-panel ]]; then
+    temporary=$(mktemp -- "$data_dir/addon/classicui.conf.XXXXXX")
+    printf '# Managed by nova-linux\n' > "$temporary"
+    while IFS= read -r line; do
+        if [[ "$line" == Library=* ]]; then
+            printf 'Library=%s\n' "$release/lib/libnova-classicui"
+        else
+            printf '%s\n' "$line"
+        fi
+    done < "$build/stage/classicui.conf" >> "$temporary"
+    chmod 644 "$temporary"
+    mv -fT -- "$temporary" "$data_dir/addon/classicui.conf"
+elif [[ -f "$data_dir/addon/classicui.conf" ]] &&
+     grep -Fxq '# Managed by nova-linux' "$data_dir/addon/classicui.conf"; then
+    rm -- "$data_dir/addon/classicui.conf"
+fi
+printf 'Installed Nova in %s (%s)\n' "$data_dir" "$mode"

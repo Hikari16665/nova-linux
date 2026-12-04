@@ -1,0 +1,45 @@
+<img src="resources/brand/xingyu-512.png" width="96" alt="星语">
+
+# Nova 星语输入法（Linux）
+
+Nova 星语输入法的社区 Linux 移植，基于 Fcitx 5，已在 KDE Plasma Wayland 下验证。包含全拼和自然码双拼，使用上游约 116 MB 的 GPT‑2 模型，在本机逐键给整句候选重新打分。彩色候选窗复用 `nova-ui` 的分块、排版、主题和改词逻辑，位置由 Fcitx 5 和 KWin 处理。
+
+当前构建针对 Arch 系 x86_64、AVX2 和 Fcitx 5.1.23。其他发行版和桌面环境需要另行验证。
+
+[安装说明](INSTALL.md) · [更新记录](CHANGELOG.md) · [GPL-3.0](LICENSE.txt)
+
+## 安装
+
+目前提供源码构建。按[安装说明](INSTALL.md)构建并安装后，在 Fcitx 5 中启用 Nova。
+
+## 使用
+
+在 Fcitx 5 的「输入法」列表中添加「Nova 星语（全拼）」和「Nova 星语（自然码）」。KDE 的「虚拟键盘」选择 Fcitx 5。
+
+| 操作 | 按键 |
+| --- | --- |
+| 提交整句 | 空格 |
+| 切换中英文 | 单按 Shift |
+| 切换当前词块 | Tab / Shift+Tab |
+| 换成某个备选 | 按对应数字，或点击备选 |
+| 在句内移动 | 左右方向键，或点击原始字母 |
+| 翻候选页 | Page Up / Page Down |
+
+彩色候选窗由 Fcitx 5 的 Classic UI 提供。应用走原生 Wayland 输入协议时，KWin 将它放在文本光标附近。若 Qt 应用通过自己的 Fcitx 输入模块绘制候选窗，它会显示框架提供的普通候选列表。可用 `env QT_IM_MODULE=wayland kate` 启动走原生协议的 Kate，前提是 KDE 已把 Fcitx 5 设为虚拟键盘。
+
+## 验证
+
+`scripts/test.sh` 在隔离的 Fcitx 配置目录里验证官方模型加载、全拼和自然码上屏、Shift 切换、Tab 选块、点击改词、跨应用焦点清理和密码输入透传。桌面验证使用隔离的 KWin 6.8.3 会话和原生 Qt Wayland 编辑控件。
+
+## 反馈问题
+
+请在本仓库的 Issues 提交问题，附上发行版、桌面会话、Fcitx 5 版本和复现步骤。
+
+## 致谢
+
+- [Nova 星语和 `nova-ui`](https://github.com/nova-ime/nova-macos)
+- [Nova 模型](https://github.com/nova-ime/nova-model)
+- [Fcitx 5](https://github.com/fcitx/fcitx5) · [librime](https://github.com/rime/librime) · [librime-lua](https://github.com/hchunhui/librime-lua) · [ggml](https://github.com/ggml-org/ggml)
+- [万象拼音词库](https://github.com/amzxyz/rime-wanxiang)（CC BY 4.0）
+
+本移植按 [GPL v3](LICENSE.txt) 发布。星语图标来自 Nova 上游，Fcitx 5 补丁和上游依赖保留各自的许可证。

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+src="$root/.deps/fcitx5"
+build="$root/.build"
+prefix=${1:-}
+patch="$root/patches/fcitx-classicui.patch"
+
+if ! git -C "$src" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$src" apply "$patch"
+fi
+
+if [[ -n "$prefix" && -d "$prefix/share/pkgconfig" ]]; then
+    export PKG_CONFIG_PATH="$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+cmake -S "$src" -B "$build/classicui" -DCMAKE_BUILD_TYPE=Release \
+      "-DNOVA_PORT=$root" "-DCMAKE_PREFIX_PATH=$prefix" \
+      -DUSE_SYSTEM_YOGA=ON -DUSE_SYSTEM_PLASMA_WAYLAND_PROTOCOLS=OFF \
+      -DENABLE_TEST=OFF -DENABLE_TESTING_ADDONS=OFF -DENABLE_ENCHANT=OFF -DENABLE_EMOJI=OFF
+cmake --build "$build/classicui" --target classicui --parallel "${NOVA_JOBS:-6}"
+install -Dm755 "$build/classicui/bin/libclassicui.so" "$build/stage/lib/libnova-classicui.so"
+install -Dm644 "$build/classicui/src/ui/classic/classicui.conf.in" "$build/stage/classicui.conf"

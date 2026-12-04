@@ -1,0 +1,54 @@
+cmake_minimum_required(VERSION 3.25)
+project(nova-linux LANGUAGES C CXX)
+
+include(CTest)
+find_package(Fcitx5Core 5.1.23 REQUIRED)
+find_package(Fcitx5Config REQUIRED)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build the private dependencies statically" FORCE)
+set(BUILD_TEST OFF CACHE BOOL "Skip librime's own test suite" FORCE)
+set(ENABLE_LOGGING OFF CACHE BOOL "Build librime without the optional glog dependency" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "Use the ggml CPU thread pool")
+set(GGML_NATIVE OFF CACHE BOOL "Use baseline build flags in ggml")
+set(GGML_LLAMAFILE ON CACHE BOOL "Enable ggml's optimized CPU kernels")
+set(GGML_BUILD_TESTS OFF CACHE BOOL "Skip ggml's own test suite")
+set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "Skip ggml examples")
+set(GGML_BACKEND_DL OFF CACHE BOOL "Compile the CPU backend into ggml")
+
+set(NOVA_DEPS "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH "Directory containing the pinned upstream sources")
+set(NOVA_UPSTREAM "${NOVA_DEPS}/nova-macos")
+set(NOVA_UI "${NOVA_UPSTREAM}/nova-ui")
+
+add_subdirectory("${NOVA_DEPS}/ggml" ggml EXCLUDE_FROM_ALL)
+add_subdirectory("${NOVA_DEPS}/librime" librime EXCLUDE_FROM_ALL)
+
+add_library(nova-layout STATIC
+    "${NOVA_UI}/src/model.cc"
+    "${NOVA_UI}/src/layout.cc"
+    "${NOVA_UI}/src/theme.cc")
+target_include_directories(nova-layout PUBLIC "${NOVA_UI}/include")
+target_compile_options(nova-layout PRIVATE -ffp-contract=off)
+
+add_library(nova-rime STATIC src/rime-runtime.cpp)
+target_link_libraries(nova-rime PRIVATE rime-static)
+target_include_directories(nova-rime PUBLIC src "${NOVA_DEPS}/librime/src")
+
+add_library(nova MODULE src/engine.cpp "${NOVA_UI}/src/rime_glue.cc")
+target_link_libraries(nova PRIVATE Fcitx5::Core Fcitx5::Config nova-rime nova-layout)
+target_link_options(nova PRIVATE "LINKER:--exclude-libs,ALL" "LINKER:-z,defs" "LINKER:-z,nodelete")
+target_compile_options(nova PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+set_target_properties(nova PROPERTIES INSTALL_RPATH "$ORIGIN/private")
+
+add_executable(nova-deploy src/deploy.cpp)
+target_link_libraries(nova-deploy PRIVATE nova-rime)
+
+if(BUILD_TESTING)
+    add_executable(nova-smoke tests/fcitx-smoke.cpp)
+    target_include_directories(nova-smoke PRIVATE src)
+    target_link_libraries(nova-smoke PRIVATE Fcitx5::Core nova-layout)
+endif()
+
+install(TARGETS nova LIBRARY DESTINATION lib)

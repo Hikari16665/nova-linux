@@ -1,0 +1,190 @@
+#include "panel-interface.h"
+
+#include <algorithm>
+#include <chrono>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+#include <vector>
+#include <fcitx-utils/eventdispatcher.h>
+#include <fcitx/addonmanager.h>
+#include <fcitx/event.h>
+#include <fcitx/focusgroup.h>
+#include <fcitx/inputcontext.h>
+#include <fcitx/inputmethodgroup.h>
+#include <fcitx/inputmethodmanager.h>
+#include <fcitx/instance.h>
+
+using namespace fcitx;
+
+namespace {
+
+class TestContext : public InputContext {
+public:
+    TestContext(InputContextManager &manager, FocusGroup &group, const char *name)
+        : InputContext(manager, name) {
+        setFocusGroup(&group);
+        setCapabilityFlags(CapabilityFlag::Preedit);
+        created();
+    }
+    ~TestContext() override { destroy(); }
+    const char *frontend() const override { return "nova-smoke"; }
+
+    bool press(Key key, bool release = false) {
+        KeyEvent event(this, key, release);
+        return keyEvent(event);
+    }
+
+    void type(std::string_view letters) {
+        for (unsigned char key : letters) {
+            const Key symbol(static_cast<KeySym>(key));
+            press(symbol);
+            press(symbol, true);
+        }
+    }
+
+    std::vector<std::string> commits;
+
+private:
+    void commitStringImpl(const std::string &text) override { commits.push_back(text); }
+    void deleteSurroundingTextImpl(int, unsigned int) override {}
+    void forwardKeyImpl(const ForwardKeyEvent &) override {}
+    void updatePreeditImpl() override {}
+};
+
+void require(bool condition, const char *message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+void run(Instance &instance) {
+    auto *engine = instance.addonManager().addon("nova", true);
+    require(engine, "Fcitx could not load the Nova add-on");
+
+    auto group = instance.inputMethodManager().currentGroup();
+    group.inputMethodList() = {InputMethodGroupItem("keyboard-us"),
+                               InputMethodGroupItem("nova"),
+                               InputMethodGroupItem("nova-zrm")};
+    group.setDefaultInputMethod("nova");
+    instance.inputMethodManager().setGroup(std::move(group));
+    FocusGroup focus("nova-smoke", instance.inputContextManager());
+    TestContext first(instance.inputContextManager(), focus, "first-app");
+    TestContext second(instance.inputContextManager(), focus, "second-app");
+    first.focusIn();
+    instance.setCurrentInputMethod(&first, "nova", true);
+    require(instance.inputMethod(&first) == "nova", "The full-pinyin entry is unavailable");
+
+    for (int attempt = 0; attempt < 25; ++attempt) {
+        first.type("nihao");
+        if (engine->call<INova::modelReady>(&first)) {
+            break;
+        }
+        first.press(Key(FcitxKey_Escape));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    require(engine->call<INova::modelReady>(&first), "Nova did not load the official model");
+    first.press(Key(FcitxKey_Escape));
+    first.type("nihao");
+    first.press(Key(FcitxKey_space));
+    if (first.commits != std::vector<std::string>{"你好"}) {
+        for (const auto &commit : first.commits) {
+            std::cerr << "Commit received: " << commit << '\n';
+        }
+    }
+    require(first.commits == std::vector<std::string>{"你好"}, "Full-pinyin commit failed");
+
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift));
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift), true);
+    require(!first.press(Key(FcitxKey_a)), "Shift did not switch to English passthrough");
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift));
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift), true);
+
+    instance.setCurrentInputMethod(&first, "nova-zrm", true);
+    require(instance.inputMethod(&first) == "nova-zrm", "The Ziranma entry is unavailable");
+    first.type("nihk");
+    first.press(Key(FcitxKey_space));
+    require(first.commits.back() == "你好" && first.commits.size() == 2, "Ziranma commit failed");
+
+    instance.setCurrentInputMethod(&first, "nova", true);
+    first.type("woxihuanhecha");
+    auto tree = engine->call<INova::content>(&first);
+    require(tree && tree->block_count > 1, "The panel received no sentence blocks");
+    first.press(Key(FcitxKey_Tab));
+    tree = engine->call<INova::content>(&first);
+    require(static_cast<bool>(tree), "Tab unexpectedly dismissed the composition");
+    auto *end = tree->blocks + tree->block_count;
+    auto *block = std::find_if(tree->blocks, end, [](const NovaUIBlock &value) {
+        return value.focused && value.alt_count > 0;
+    });
+    require(block != end, "Tab did not focus a block with alternatives");
+
+    const std::string replacement = block->alts[0].text;
+    const auto from = block->from;
+    const auto to = block->to;
+    engine->call<INova::panelAction>(&first, NOVA_ACTION_PIN, 1);
+    tree = engine->call<INova::content>(&first);
+    require(static_cast<bool>(tree), "Clicking an alternative dismissed the composition");
+    require(std::any_of(tree->blocks, tree->blocks + tree->block_count,
+                        [&](const NovaUIBlock &value) {
+        return value.pinned && value.from == from && value.to == to &&
+               value.word.text == replacement;
+    }), "Clicking an alternative did not pin the replacement");
+
+    second.focusIn();
+    require(!engine->call<INova::content>(&first), "Switching apps left a stale panel");
+    instance.setCurrentInputMethod(&second, "nova", true);
+    second.type("nihao");
+    second.press(Key(FcitxKey_space));
+    require(second.commits == std::vector<std::string>{"你好"},
+            "Composition leaked across input contexts");
+
+    second.type("shurudeshihoushouxuanziwufayonganshuziyijinxingxuanze");
+    tree = engine->call<INova::content>(&second);
+    require(tree && tree->block_count > 1, "The overview regression input did not produce blocks");
+    end = tree->blocks + tree->block_count;
+    block = std::find_if(tree->blocks, end, [](const NovaUIBlock &value) {
+        return value.overview && value.alt_count > 0;
+    });
+    require(block != end, "The overview regression input did not produce an alternative");
+    const std::string overviewReplacement = block->alts[0].text;
+    const auto overviewFrom = block->from;
+    second.press(Key(FcitxKey_1));
+    tree = engine->call<INova::content>(&second);
+    require(tree && second.commits.size() == 1 &&
+                std::any_of(tree->blocks, tree->blocks + tree->block_count,
+                            [&](const NovaUIBlock &value) {
+                                return value.pinned && value.from == overviewFrom &&
+                                       value.word.text == overviewReplacement;
+                            }),
+            "Key 1 did not pin the first overview alternative");
+    second.press(Key(FcitxKey_Escape));
+
+    second.setCapabilityFlags(CapabilityFlag::Password);
+    require(!second.press(Key(FcitxKey_a)), "Password input was sent to Nova");
+
+    std::cout << "Fcitx checks passed for both entry points, overview key 1, Shift, Tab, click selection, "
+                 "focus isolation, model loading, and password passthrough.\n";
+}
+
+} // namespace
+
+int main() {
+    char app[] = "nova-smoke";
+    char disable[] = "--disable=all";
+    char enable[] = "--enable=nova";
+    char *args[] = {app, disable, enable, nullptr};
+    Instance instance(3, args);
+    instance.addonManager().registerDefaultLoader(nullptr);
+    instance.eventDispatcher().schedule([&]() {
+        try {
+            run(instance);
+            instance.exit();
+        } catch (const std::exception &err) {
+            std::cerr << err.what() << '\n';
+            instance.exit(1);
+        }
+    });
+    return instance.exec();
+}
