@@ -17,3 +17,9 @@ Linux 版沿用 Nova 跨平台组件的目录名，Fcitx 相关代码放在 `sou
 共享源码来自 [nova-macos 的 `189a5db` 提交](https://github.com/nova-ime/nova-macos/tree/189a5dba2676e959496fc9e4c7659256d2ff5049)。Linux 的模型线程和静态 ggml 适配保存在 `nova-lm/nova_lm.cc`。自然码键表的上游来源与授权见 [插件清单](../plugins/zrm/manifest.yaml)。
 
 `scripts/sources.sh` 根据 Git 子模块的版本准备 `.deps/librime`，并在这份构建副本中应用 Nova 补丁和接入插件。`scripts/prepare-data.sh` 下载并校验模型和万象词库，再把编译后的词库、模型和主题组装到 `.build/nova-data`。
+
+## 持续集成与依赖更新
+
+推送到 `nova` 或向该分支发起 PR 时，GitHub Actions 会在 Arch Linux 容器里构建彩色候选窗，运行界面单元测试、Fcitx 冒烟测试并验证隔离安装。也可在 Actions 页面手动运行 CI。
+
+Dependabot 每周检查 GitHub Actions，每月检查 `librime` 子模块。合并子模块更新时，同步修改 `scripts/sources.sh` 中供源码压缩包使用的版本。脚本中固定的其他源码版本和模型、词库下载地址由维护者根据构建测试更新。

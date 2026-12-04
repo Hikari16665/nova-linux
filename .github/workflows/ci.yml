@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [nova]
+  pull_request:
+    branches: [nova]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  arch-build:
+    name: Arch Linux build and tests
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 30
+    env:
+      NOVA_JOBS: '4'
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel cmake git curl unzip python \
+            fcitx5 boost leveldb marisa opencc yaml-cpp \
+            extra-cmake-modules wayland wayland-protocols \
+            cairo pango gdk-pixbuf2 librsvg glib2 yoga nlohmann-json \
+            libxcb xcb-imdkit xcb-util xcb-util-wm xcb-util-keysyms \
+            libxkbcommon-x11 libxkbfile iso-codes xkeyboard-config
+
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check shell syntax and test candidate layout
+        run: |
+          for script in scripts/*.sh package/*.sh; do
+            bash -n "$script"
+          done
+          make -C nova-ui test
+
+      - name: Cache verified release downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/downloads/SHA256SUMS
+            .build/downloads/gpt2.gguf
+            .build/downloads/charmap.tsv
+            .build/downloads/zrm.zip
+          key: nova-release-downloads-${{ hashFiles('scripts/prepare-data.sh') }}
+
+      - name: Build engine, data and candidate panel
+        run: scripts/build.sh --nova-panel
+
+      - name: Check Rime integration and run Fcitx smoke tests
+        run: |
+          make -C nova-ui rime-syntax RIME_INC="$PWD/librime/src"
+          scripts/test.sh
+
+      - name: Verify candidate panel installation
+        run: |
+          temp=$(mktemp -d)
+          export XDG_DATA_HOME="$temp/share" FCITX_DATA_HOME="$temp/fcitx5"
+          scripts/install.sh --nova-panel
+          test -s "$FCITX_DATA_HOME/nova-data/nova_themes/light.yaml"
+          test -s "$XDG_DATA_HOME/icons/hicolor/512x512/apps/fcitx-nova.png"
+          panel=$(sed -n 's/^Library=//p' "$FCITX_DATA_HOME/addon/classicui.conf")
+          test -n "$panel"
+          test -s "$panel.so"
+          ldd -r "$panel.so" 2>&1 | tee "$temp/panel-libraries"
+          if grep -Eq 'not found|undefined symbol' "$temp/panel-libraries"; then
+            exit 1
+          fi
