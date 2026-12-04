@@ -60,11 +60,14 @@ jobs:
           key: nova-release-downloads-${{ hashFiles('scripts/prepare-data.sh') }}
 
       - name: Build engine, data and candidate panel
-        run: scripts/build.sh --nova-panel
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/build.sh --nova-panel
 
       - name: Check Rime integration and run Fcitx smoke tests
         run: |
-          make -C nova-ui rime-syntax RIME_INC="$PWD/librime/src"
+          test "$(git -C .deps/librime rev-parse HEAD)" = "$(git rev-parse --verify :librime)"
+          make -C nova-ui rime-syntax RIME_INC="$PWD/.deps/librime/src"
           scripts/test.sh
 
       - name: Verify candidate panel installation
