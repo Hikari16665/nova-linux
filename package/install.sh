@@ -19,10 +19,15 @@ engine="$build/stage/lib/libnova.so"
 schema="$build/nova-data/build/nova.prism.bin"
 panel="$build/stage/lib/libnova-classicui.so"
 if [[ ! -f "$engine" || ! -f "$schema" ||
-      ( "$mode" == --nova-panel && ! -f "$panel" ) ]]; then
+      ( "$mode" == --nova-panel &&
+        ( ! -f "$panel" || ! -f "$build/stage/classicui.conf" ) ) ]]; then
     printf 'Build the requested version first with scripts/build.sh %s\n' "$mode" >&2
     exit 1
 fi
+
+mkdir -p "$runtime" "$data_dir/addon" "$data_dir/inputmethod"
+exec {lock}>"$runtime/install.lock"
+flock "$lock"
 
 if [[ -e "$data_dir/addon/classicui.conf" ]] &&
    ! grep -Fxq '# Managed by nova-linux' "$data_dir/addon/classicui.conf" &&
@@ -36,21 +41,18 @@ if [[ -e "$data_dir/nova-data" && ! -L "$data_dir/nova-data" ]]; then
     exit 1
 fi
 
-mkdir -p "$runtime" "$data_dir/addon" "$data_dir/inputmethod"
-exec {lock}>"$runtime/install.lock"
-flock "$lock"
-
-inputs=("$engine")
+inputs=(stage/lib/libnova.so)
 if [[ "$mode" == --nova-panel ]]; then
-    inputs+=("$panel")
+    inputs+=(stage/lib/libnova-classicui.so)
 fi
 if [[ -f "$build/stage/lib/private/libleveldb.so.1" ]]; then
-    inputs+=("$build/stage/lib/private/libleveldb.so.1")
+    inputs+=(stage/lib/private/libleveldb.so.1)
 fi
 release_id=$(
+    cd -- "$build"
     {
-        sha256sum "${inputs[@]}"
-        find "$build/nova-data" -type f -print0 | sort -z | xargs -0 sha256sum
+        sha256sum -- "${inputs[@]}"
+        find nova-data -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
     } | sha256sum | cut -d' ' -f1
 )
 release="$runtime/${release_id:0:16}"

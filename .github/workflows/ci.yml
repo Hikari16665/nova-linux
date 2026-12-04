@@ -31,7 +31,7 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed base-devel cmake git curl unzip python \
-            fcitx5 boost leveldb marisa opencc yaml-cpp \
+            dbus python-dbus python-gobject fcitx5 fcitx5-rime boost leveldb marisa opencc yaml-cpp \
             extra-cmake-modules wayland wayland-protocols \
             cairo pango gdk-pixbuf2 librsvg glib2 yoga nlohmann-json \
             libxcb xcb-imdkit xcb-util xcb-util-wm xcb-util-keysyms \
@@ -69,18 +69,7 @@ jobs:
           test "$(git -C .deps/librime rev-parse HEAD)" = "$(git rev-parse --verify :librime)"
           make -C nova-ui rime-syntax RIME_INC="$PWD/.deps/librime/src"
           scripts/test.sh
+          python3 tests/ibus-smoke.py --with-rime
 
-      - name: Verify candidate panel installation
-        run: |
-          temp=$(mktemp -d)
-          export XDG_DATA_HOME="$temp/share" FCITX_DATA_HOME="$temp/fcitx5"
-          scripts/install.sh --nova-panel
-          test -s "$FCITX_DATA_HOME/nova-data/nova_themes/light.yaml"
-          test -s "$XDG_DATA_HOME/icons/hicolor/512x512/apps/fcitx-nova.png"
-          panel=$(sed -n 's/^Library=//p' "$FCITX_DATA_HOME/addon/classicui.conf")
-          test -n "$panel"
-          test -s "$panel.so"
-          ldd -r "$panel.so" 2>&1 | tee "$temp/panel-libraries"
-          if grep -Eq 'not found|undefined symbol' "$temp/panel-libraries"; then
-            exit 1
-          fi
+      - name: Verify install and upgrade
+        run: scripts/test-install.sh

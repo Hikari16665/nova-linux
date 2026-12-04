@@ -38,4 +38,12 @@ scripts/install.sh --nova-panel
 
 在 KDE Wayland 的系统设置中，将「虚拟键盘」设为 Fcitx 5。安装或升级后，可以把虚拟键盘切到「无」，应用后再切回 Fcitx 5，或重新登录，让 KWin 建立新的 Wayland 连接。两种打法共用 Nova 的用户词库，默认保存在 `~/.local/share/fcitx5/nova/`。构建将定制 librime、Lua 和 ggml 链接在 Nova 模块内部，可以与其他 Rime 输入法一起使用。
 
-可用 `scripts/install.sh --standard-panel` 切回普通候选窗。切换后同样要重新加载 Fcitx 5。应用如何选择原生 Wayland 候选窗，见 [README](README.md#使用)。
+升级时重新构建并运行安装命令。安装器会创建按文件内容区分的运行目录，在准备好数据后切换默认链接。相同构建可以重复安装。Nova 用户词库和系统 Rime 用户词库分别位于 Fcitx 数据目录的 `nova/` 与 `rime/`。升级后重载 Fcitx 5，让它加载新的模块和数据。
+
+可用 `scripts/install.sh --standard-panel` 切回普通候选窗。切换后同样要重新加载 Fcitx 5。如果已经有自己维护的 `addon/classicui.conf`，使用普通候选窗，或者备份该文件后再安装彩色候选窗。有关 KDE、GNOME、Firefox 和 Minecraft 的细节见 [应用兼容性](docs/compatibility.md)。
+
+## 验证
+
+`scripts/test.sh` 覆盖输入引擎和交互。`scripts/test-install.sh` 使用临时目录验证完整构建的安装、升级和用户数据保留。
+
+Arch 上安装 `python-dbus`、`python-gobject` 和 `fcitx5-rime` 后，可以用 `python3 tests/ibus-smoke.py --with-rime` 验证 IBus 上屏和 Nova 与系统 Rime 在同一 Fcitx 进程中切换。测试会启动独立的会话总线和 Fcitx 实例。
