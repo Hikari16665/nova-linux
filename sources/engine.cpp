@@ -219,7 +219,14 @@ public:
         auto *ic = event.inputContext();
         ic->statusArea().addAction(StatusGroup::InputMethod, &settingsAction_);
         if (!sensitive(ic)) {
-            ensureSession(ic, entry.uniqueName() == "nova");
+            const auto session = ensureSession(ic, entry.uniqueName() == "nova");
+            if (session && event.type() == EventType::InputContextSwitchInputMethod &&
+                static_cast<InputContextSwitchInputMethodEvent &>(event).reason() ==
+                    InputMethodSwitchedReason::AltTrigger) {
+                // Fcitx's temporary switch already provides the English
+                // keyboard. Returning to Nova should select Chinese input.
+                api_.set_option(session, "ascii_mode", False);
+            }
         }
     }
 
@@ -254,8 +261,12 @@ public:
             mask |= rimeReleaseMask;
         }
 
+        const bool wasAscii = api_.get_option(session, "ascii_mode");
         if (api_.process_key(session, event.rawKey().sym(), mask)) {
             event.filterAndAccept();
+        }
+        if (wasAscii != api_.get_option(session, "ascii_mode")) {
+            ic->updateUserInterface(UserInterfaceComponent::StatusArea);
         }
         consumeCommit(ic, session);
         update(ic, session);
@@ -460,6 +471,9 @@ private:
         if (!current.session) {
             return;
         }
+        // Rime clears pending modifier taps on a non-modifier event. A focus
+        // change can split the two halves of Shift, so cancel the tap here.
+        api_.process_key(current.session, FcitxKey_VoidSymbol, rimeReleaseMask);
         api_.clear_composition(current.session);
         api_.set_property(current.session, "nova_lm_reset", "1");
         current.content.reset();

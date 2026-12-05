@@ -14,6 +14,7 @@
 #include <fcitx/event.h>
 #include <fcitx/focusgroup.h>
 #include <fcitx/inputcontext.h>
+#include <fcitx/inputmethodengine.h>
 #include <fcitx/inputmethodgroup.h>
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/instance.h>
@@ -97,11 +98,23 @@ void run(Instance &instance) {
     }
     require(first.commits == std::vector<std::string>{"你好"}, "Full-pinyin commit failed");
 
+    const auto mode = [&] {
+        return instance.inputMethodEngine(&first)->subMode(*instance.inputMethodEntry(&first), first);
+    };
     first.press(Key(FcitxKey_Shift_L, KeyState::Shift));
     first.press(Key(FcitxKey_Shift_L, KeyState::Shift), true);
-    require(!first.press(Key(FcitxKey_a)), "Shift did not switch to English passthrough");
+    require(mode() == "英" && !first.press(Key(FcitxKey_a)),
+            "Shift did not switch to English passthrough");
     first.press(Key(FcitxKey_Shift_L, KeyState::Shift));
     first.press(Key(FcitxKey_Shift_L, KeyState::Shift), true);
+
+    require(mode() == "中", "A deliberate Shift tap did not restore Chinese input");
+
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift));
+    first.focusOut();
+    first.focusIn();
+    first.press(Key(FcitxKey_Shift_L, KeyState::Shift), true);
+    require(mode() == "中", "A Shift release after losing focus switched Nova into English");
 
     instance.setCurrentInputMethod(&first, "nova-zrm", true);
     require(instance.inputMethod(&first) == "nova-zrm", "The Ziranma entry is unavailable");

@@ -18,7 +18,10 @@ IBUS = "org.freedesktop.IBus"
 CONTROLLER = "org.fcitx.Fcitx.Controller1"
 PREEDIT = 1 << 0
 FOCUS = 1 << 3
+KEY_SHIFT = 1 << 0
 RELEASE = 1 << 30
+LEFT_SHIFT = 0xffe1
+RIGHT_SHIFT = 0xffe2
 NIHAO_KEYS = (("n", 49), ("i", 23), ("h", 35), ("a", 30), ("o", 24), (" ", 57))
 
 
@@ -89,6 +92,25 @@ def verify_input(bus, with_rime, aux=None):
             raise RuntimeError(f"{engine}: commits={commits!r}, preedits={preedits!r}")
         print(f"{engine}: IBus preedit and commit 你好")
 
+    # Right Shift changes Nova's language. Left Shift belongs to Fcitx, so
+    # it switches to the system English keyboard and then back to Nova.
+    context.ProcessKeyEvent(RIGHT_SHIFT, 54, 0)
+    context.ProcessKeyEvent(RIGHT_SHIFT, 54, KEY_SHIFT | RELEASE)
+    if controller.CurrentInputMethod() != "nova" or context.ProcessKeyEvent(ord("n"), 49, 0):
+        raise RuntimeError("Right Shift did not enter Nova's English mode")
+    context.ProcessKeyEvent(ord("n"), 49, RELEASE)
+    for expected in ("keyboard-us", "nova"):
+        context.ProcessKeyEvent(LEFT_SHIFT, 42, 0)
+        context.ProcessKeyEvent(LEFT_SHIFT, 42, KEY_SHIFT | RELEASE)
+        if controller.CurrentInputMethod() != expected:
+            raise RuntimeError(f"Fcitx's temporary switch did not select {expected}")
+    commits.clear()
+    for char, code in NIHAO_KEYS:
+        context.ProcessKeyEvent(ord(char), code, 0)
+        context.ProcessKeyEvent(ord(char), code, RELEASE)
+    wait_for(lambda: commits == ["你好"], "Fcitx switched back to Nova but left its mode set to English", seconds=3)
+    print("nova: Fcitx's temporary switch back to Nova restored Chinese input")
+
     if aux:
         commits.clear()
         context.Reset()
@@ -116,6 +138,10 @@ def main():
         directory = Path(temp)
         config = directory / "config"
         config.mkdir()
+        (config / "config").write_text(
+            "[Hotkey]\nModifierOnlyKeyTimeout=1000\n[Hotkey/AltTriggerKeys]\n0=Shift_L\n",
+            encoding="utf-8",
+        )
         runtime = directory / "runtime"
         runtime.mkdir(mode=0o700)
         engines = ["keyboard-us", "nova"]
