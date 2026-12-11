@@ -1,10 +1,10 @@
 # 从源码构建与安装
 
-支持 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 系统，CPU 需支持 AVX2。预编译安装包的使用方式见 [发布包说明](package/README.md)。从源码构建时，工具会下载并校验 Nova 模型与词库，然后在本机编译字典。
+本仓库维护 Arch Linux 的 x86_64 移植，CPU 需支持 AVX2。接受声明 `ID_LIKE=arch` 的衍生发行版。Ubuntu 和 Debian 待认领。预编译安装包的使用方式见 [发布包说明](package/README.md)。从源码构建时，工具会下载并校验 Nova 模型与词库，然后在本机编译字典。
 
 ## 打开设置
 
-安装后可从应用菜单或 Fcitx 托盘菜单打开「Nova 星语设置」。设置窗口需要 GTK 4 和 Python GObject，插件文件关联使用 shared-mime-info。Arch Linux 可用 `sudo pacman -S --needed gtk4 python-gobject shared-mime-info`，Ubuntu 和 Debian 可用 `sudo apt install gir1.2-gtk-4.0 python3-gi shared-mime-info`。
+安装后可从应用菜单或 Fcitx 托盘菜单打开「Nova 星语设置」。设置窗口需要 GTK 4 和 Python GObject，插件文件关联使用 shared-mime-info。Arch Linux 可用 `sudo pacman -S --needed gtk4 python-gobject shared-mime-info`。
 
 「输入方式」页可在全拼、启用的双拼和形码之间切换。选择在现有「Nova 星语（全拼）」入口生效，「Nova 星语（自然码）」入口可直接使用自然码。换辅助码会在后台重新编译词库，完成后重载 Fcitx 5。「插件」页支持导入、启停和移除用户插件。[插件格式与分发](plugins/README.md)
 
@@ -23,14 +23,6 @@ sudo pacman -S --needed base-devel cmake git curl unzip python \
   libxkbcommon-x11 libxkbfile iso-codes xkeyboard-config
 ```
 
-在 Ubuntu 26.04 LTS 和 Debian 13 上，使用系统 Fcitx 5 的普通候选窗。
-
-```bash
-sudo apt install build-essential ca-certificates cmake curl git unzip python3 \
-  fcitx5 libfcitx5core-dev libfcitx5config-dev libboost-dev \
-  libboost-regex-dev libleveldb-dev libmarisa-dev libopencc-dev libyaml-cpp-dev pkg-config
-```
-
 ## 构建
 
 ```bash
@@ -42,7 +34,7 @@ scripts/test.sh
 
 构建时会自动初始化 `librime` 子模块。依赖的构建副本和生成文件分别保存在 `.deps/` 和 `.build/`。可用 `NOVA_JOBS` 调整并行数，用 `NOVA_DEP_PREFIX` 指定额外的 CMake 依赖目录。各模块的位置见 [项目目录](docs/project-layout.md)。
 
-Ubuntu 和 Debian 的构建与安装命令使用 `--standard-panel`。Arch 上也可以用这个选项，仅需安装依赖列表前两行中的包。
+Arch 上也可以用 `--standard-panel`，仅需安装依赖列表前两行中的包。
 
 ## 安装和升级
 

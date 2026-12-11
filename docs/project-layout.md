@@ -8,6 +8,7 @@ Linux 版沿用 Nova 跨平台组件的目录名，Fcitx 相关代码放在 `sou
 | `nova-lm/` | GPT-2 重排插件、librime 补丁与 Linux 构建配置。 |
 | `nova-schema/` | Nova Rime 方案、Lua 处理器与随源词表。 |
 | `librime/` | 固定版本的上游 librime Git 子模块。 |
+| `ports.json` | 发行版认领状态和安装包索引。 |
 | `plugins/` | 遵循 Nova 跨平台格式的内置插件。 |
 | `settings/` | GTK 设置应用、插件管理和校验器。 |
 | `sources/` | Fcitx 输入引擎、Rime 运行时与方案部署程序。 |
@@ -21,8 +22,8 @@ Linux 版沿用 Nova 跨平台组件的目录名，Fcitx 相关代码放在 `sou
 
 ## 持续集成与依赖更新
 
-推送到 `nova` 或向该分支发起 PR 时，GitHub Actions 会在 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 容器里构建，运行界面单元测试、Fcitx 与 IBus 冒烟测试，并验证安装和升级。也可在 Actions 页面手动运行 CI。
+推送到 `nova` 或向该分支发起 PR 时，GitHub Actions 会在 Arch Linux x86_64 容器里构建，运行候选窗单元测试、Fcitx 和 IBus 冒烟测试，并验证安装和升级。也可在 Actions 页面手动运行 CI。
 
-Dependabot 每周检查 GitHub Actions，每月检查 `librime` 子模块。合并子模块更新时，同步修改 `scripts/sources.sh` 中供源码压缩包使用的版本。脚本中固定的其他源码版本和模型、词库下载地址由维护者根据构建测试更新。
+Dependabot 每周检查 GitHub Actions。librime 子模块随上游 Nova 正式版本核对，更新时同步修改 `scripts/sources.sh` 中供源码压缩包使用的版本。
 
-从默认分支手动运行 **Publish prerelease**，并传入 `vX.Y.Z-rc.N`。流程先构建三个安装包，再用各系统的运行环境解压、安装并重跑 IBus 上屏和系统 Rime 共存测试。全数通过后上传安装包与 `SHA256SUMS`，并将 GitHub Release 标记为预发行。对应的本地打包入口是 `scripts/package-release.sh`。
+Arch 发布流程和 `ports.json` 的更新方式见 [Linux 移植目录维护说明](ports.md)。

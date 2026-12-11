@@ -1,0 +1,12 @@
+# 维护 Linux 移植目录
+
+`ports.json` 是可供下载页读取的索引。`ports` 下每项对应一个发行版。无人维护时用 `unclaimed`，有人认领且正在准备安装包时用 `pending`，有可下载的安装包时用 `available`。
+
+认领时填写 GitHub 维护者和已验证的架构。发布后在 `packages` 登记 `nova_version`、`architecture`、`download_url` 和 `sha256`。版本填写对应的星语正式版本号。下载地址为可公开访问的 HTTPS 直链。
+
+## 更新 Arch 安装包
+
+1. 从星语正式 tag 同步共享源码，更新 `upstream.json` 和 Nova 版本号。
+2. 在 GitHub Actions 手动运行 **Publish Arch Linux port** 并填写官方 tag。流程核对官方正式发布和源码提交，使用 Arch x86_64 构建，在独立容器重验安装包后发布资产和 `SHA256SUMS`。
+3. 从公开 Release 下载压缩包，比对校验文件，再运行 `python3 scripts/ports.py register-arch ARCHIVE DOWNLOAD_URL SHA256`。提交更新后的 `ports.json`。
+4. 检查仓库默认分支上的索引和官网链接。

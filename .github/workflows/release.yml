@@ -1,10 +1,10 @@
-name: Publish prerelease
+name: Publish Arch Linux port
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Prerelease tag (for example v0.2.0-rc.1)
+        description: Official Nova tag, for example v1.0.6
         required: true
         type: string
 
@@ -23,16 +23,31 @@ jobs:
   validate:
     runs-on: ubuntu-24.04
     steps:
-      - name: Validate version and branch
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the official release and synced source
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ||
-                ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
-            printf 'Run from the default branch and supply a vX.Y.Z-rc.N tag.\n' >&2
+                ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'Run from the default branch with an official Nova tag.\n' >&2
             exit 1
           fi
+
+          jq -e --arg version "$RELEASE_VERSION" '.macos.tag == $version and
+            (.macos.commit | test("^[0-9a-f]{40}$"))' upstream.json >/dev/null
+          gh api "repos/nova-ime/nova-macos/releases/tags/$RELEASE_VERSION" |
+            jq -e --arg version "$RELEASE_VERSION" '.tag_name == $version and
+              .draft == false and .prerelease == false and .published_at != null' >/dev/null
+          official=$(gh api "repos/nova-ime/nova-macos/commits/$RELEASE_VERSION" --jq .sha)
+          test "$official" = "$(jq -r '.macos.commit' upstream.json)"
+          test "v$(sed -nE 's/^project\(nova-linux VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)" = "$RELEASE_VERSION"
+          test "v$(sed -n 's/^Version=//p' data/nova-addon.conf.in)" = "$RELEASE_VERSION"
 
   build:
     needs: validate
@@ -40,96 +55,70 @@ jobs:
     with:
       release_version: ${{ inputs.version }}
 
-  verify-packages:
+  verify-package:
     needs: build
-    name: Install package on ${{ matrix.target }}
     runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
+    container: archlinux:base
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: arch
-            image: archlinux:base
-          - target: ubuntu-26.04
-            image: ubuntu:26.04
-          - target: debian-13
-            image: debian:13-slim
     steps:
       - name: Install Arch runtime and test dependencies
-        if: matrix.target == 'arch'
         run: |
           pacman -Syu --noconfirm --needed git dbus python python-dbus python-gobject \
             fcitx5 fcitx5-rime leveldb marisa opencc yaml-cpp \
             cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland
-
-      - name: Install Ubuntu or Debian runtime and test dependencies
-        if: matrix.target != 'arch'
-        env:
-          DEBIAN_FRONTEND: noninteractive
-          TARGET: ${{ matrix.target }}
-        run: |
-          if [[ "$TARGET" == debian-13 ]]; then
-            libraries=(libmarisa0)
-          else
-            libraries=(libmarisa1)
-          fi
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates dbus git \
-            python3 python3-dbus python3-gi fcitx5 fcitx5-rime rime-data-luna-pinyin \
-            libleveldb1d libopencc1.1 libyaml-cpp0.8 "${libraries[@]}"
 
       - name: Check out runtime tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Download the matching package
+      - name: Download Arch package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: nova-asset-${{ matrix.target }}
+          name: nova-asset-arch
           path: release
 
       - name: Verify the extracted installer and input
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-          TARGET: ${{ matrix.target }}
         run: |
           test "$(uname -m)" = x86_64
-          package="nova-linux-$RELEASE_VERSION-$TARGET-x86_64"
+          package="nova-linux-$RELEASE_VERSION-arch-x86_64"
           tar -xzf "release/$package.tar.gz" -C release
           test "$(cat "release/$package/VERSION")" = "$RELEASE_VERSION"
           (cd "release/$package/.build/nova-data/nova_lm" &&
             sha256sum -c "../../../licenses/nova-model-SHA256SUMS")
           python3 tests/ibus-smoke.py --with-rime --installer "release/$package/install.sh"
 
+          # Exercise the derivative path inside the disposable container.
+          cp --dereference /etc/os-release release/original-os-release
+          trap 'cp release/original-os-release /etc/os-release' EXIT
+          printf 'ID=nova-test-derivative\nID_LIKE="linux arch"\n' > /etc/os-release
+          FCITX_DATA_HOME="$PWD/release/test-data" XDG_DATA_HOME="$PWD/release/test-share" \
+            "release/$package/install.sh"
+          test -x release/test-data/nova-tools/nova-settings
+
   publish:
-    needs: verify-packages
+    needs: verify-package
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Download all validated packages
+      - name: Download the validated package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: nova-asset-*
-          merge-multiple: true
+          name: nova-asset-arch
           path: release
 
-      - name: Publish the prerelease
+      - name: Publish the Arch Linux port
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
         working-directory: release
         run: |
-          files=()
-          for target in arch ubuntu-26.04 debian-13; do
-            archive="nova-linux-$RELEASE_VERSION-$target-x86_64.tar.gz"
-            test -s "$archive"
-            files+=("$archive")
-          done
-          sha256sum -- "${files[@]}" > SHA256SUMS
+          archive="nova-linux-$RELEASE_VERSION-arch-x86_64.tar.gz"
+          test -s "$archive"
+          sha256sum -- "$archive" > SHA256SUMS
 
           if ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_VERSION" --jq '.object.sha' 2>/dev/null) &&
              [[ "$ref" != "$GITHUB_SHA" ]]; then
@@ -142,15 +131,10 @@ jobs:
           fi
 
           cat > notes.md <<'NOTES'
-          Nova 星语 Linux 预发行版，面向支持 AVX2 的 x86_64 系统。
+          Nova 星语 Arch Linux 移植版，适用于支持 AVX2 的 x86_64 CPU。包内含安装脚本、本地模型和词库。
 
-          - Arch Linux 使用 Nova 彩色候选窗。
-          - Ubuntu 26.04 LTS 和 Debian 13 使用 Fcitx 5 普通候选窗。
-          - 三个安装包都包含本地模型、词库和 `install.sh`，请按包内 README 安装系统依赖。
-
-          下载对应系统的安装包及 `SHA256SUMS`，校验后解压。进入解压目录，以普通用户运行 `./install.sh`，再重载 Fcitx 5。
+          下载压缩包及 `SHA256SUMS`，校验后解压。按包内 README 安装依赖，以普通用户运行 `./install.sh`，再重载 Fcitx 5。
           NOTES
-          gh release create "$RELEASE_VERSION" "${files[@]}" SHA256SUMS \
+          gh release create "$RELEASE_VERSION" "$archive" SHA256SUMS \
             -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Nova 星语 Linux $RELEASE_VERSION" --notes-file notes.md \
-            --prerelease --latest=false
+            --title "Nova 星语 $RELEASE_VERSION · Arch Linux" --notes-file notes.md

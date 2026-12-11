@@ -8,7 +8,11 @@ default_mode=--nova-panel
 if [[ -f "$root/package/target" ]]; then
     read -r target version default_mode <"$root/package/target"
     . /etc/os-release
-    if [[ $(uname -m) != x86_64 || "$ID" != "$target" ||
+    detected=$ID
+    if [[ "$target" == arch && " ${ID_LIKE:-} " == *" arch "* ]]; then
+        detected=arch
+    fi
+    if [[ $(uname -m) != x86_64 || "$detected" != "$target" ||
           ( "$version" != rolling && "${VERSION_ID:-}" != "$version" ) ]]; then
         printf 'This package requires %s %s on x86_64. Detected %s.\n' \
             "$target" "$version" "${PRETTY_NAME:-$ID} ($(uname -m))" >&2
