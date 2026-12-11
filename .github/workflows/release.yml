@@ -79,7 +79,7 @@ jobs:
     steps:
       - name: Install Arch runtime and test dependencies
         run: |
-          pacman -Syu --noconfirm --needed git dbus python python-dbus python-gobject \
+          pacman -Syu --noconfirm --needed git dbus diffutils util-linux python python-dbus python-gobject \
             fcitx5 fcitx5-rime leveldb marisa opencc yaml-cpp \
             cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland \
             gtk4 shared-mime-info xorg-server-xvfb xorg-xauth
