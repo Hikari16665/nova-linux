@@ -2,7 +2,7 @@
 
 `ports.json` 是可供下载页读取的索引。`ports` 下每项对应一个发行版。无人维护时用 `unclaimed`，有人认领且正在准备安装包时用 `pending`，有可下载的安装包时用 `available`。
 
-认领时填写 GitHub 维护者和已验证的架构。发布后在 `packages` 登记 `nova_version`、`architecture`、`download_url` 和 `sha256`。版本填写对应的星语正式版本号。下载地址为可公开访问的 HTTPS 直链。
+认领时填写 GitHub 维护者和已验证的架构。发布后在 `packages` 登记 `nova_version`、`architecture`、`download_url` 和 `sha256`。版本与对应的 Release 一致，已有预发布包保留原有的 `-rc` 后缀。下载地址为可公开访问的 HTTPS 直链。
 
 预发布验收使用了 [Nova macOS 开发快照 `281a017`](https://github.com/nova-ime/nova-macos/tree/281a01722c4f273f15961357d7559ac1a36a1089)。发布前用正式 tag 重新同步方案、`nova_lm.cc` 和两份 librime 补丁，保留 Linux 的静态 ggml、加载线程回收和自然码键表覆盖，并复跑 Arch 验收。
 
