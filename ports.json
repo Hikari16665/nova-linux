@@ -11,6 +11,12 @@
       "status": "available",
       "packages": [
         {
+          "nova_version": "1.0.5.5-rc.1",
+          "architecture": "x86_64",
+          "download_url": "https://github.com/Hikari16665/nova-linux/releases/download/v1.0.5.5-rc.1/nova-linux-v1.0.5.5-rc.1-arch-x86_64.tar.gz",
+          "sha256": "e99773f618a54fd9b87df9890500346594cc33af0d908b74d22d87164719f460"
+        },
+        {
           "nova_version": "0.2.0-rc.1",
           "architecture": "x86_64",
           "download_url": "https://github.com/Hikari16665/nova-linux/releases/download/v0.2.0-rc.1/nova-linux-v0.2.0-rc.1-arch-x86_64.tar.gz",
@@ -27,6 +33,12 @@
       "maintainer": "Hikari16665",
       "status": "available",
       "packages": [
+        {
+          "nova_version": "1.0.5.5-rc.1",
+          "architecture": "x86_64",
+          "download_url": "https://artipub.oss-cn-beijing.aliyuncs.com/nova-linux/releases/v1.0.5.5-rc.1/nova-linux-v1.0.5.5-rc.1-arch-x86_64.tar.gz",
+          "sha256": "e99773f618a54fd9b87df9890500346594cc33af0d908b74d22d87164719f460"
+        },
         {
           "nova_version": "0.2.0-rc.1",
           "architecture": "x86_64",
