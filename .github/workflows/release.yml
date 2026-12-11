@@ -65,7 +65,8 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed git dbus python python-dbus python-gobject \
             fcitx5 fcitx5-rime leveldb marisa opencc yaml-cpp \
-            cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland
+            cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland \
+            gtk4 shared-mime-info xorg-server-xvfb xorg-xauth
 
       - name: Check out runtime tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,7 +79,7 @@ jobs:
           name: nova-asset-arch
           path: release
 
-      - name: Verify the extracted installer and input
+      - name: Verify the extracted package as an ordinary user
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -89,15 +90,36 @@ jobs:
           (cd "release/$package/.build/nova-data/nova_lm" &&
             sha256sum -c "../../../licenses/nova-model-SHA256SUMS")
           market=$(scripts/prepare-test-market.sh)
-          python3 -B tests/ibus-smoke.py --with-rime --market-dir "$market" --installer "release/$package/install.sh"
+          installer="$PWD/release/$package/install.sh"
+
+          user_home=$(mktemp -d)
+          chown nobody "$user_home"
+          install -d -m 700 -o nobody "$user_home/runtime"
+          as_user=(runuser -u nobody -- env HOME="$user_home" XDG_RUNTIME_DIR="$user_home/runtime")
+          "${as_user[@]}" python3 -B tests/ibus-smoke.py --with-rime --market-dir "$market" --installer "$installer"
+
+          settings_env=(FCITX_DATA_HOME="$user_home/data" XDG_DATA_HOME="$user_home/share")
+          "${as_user[@]}" env "${settings_env[@]}" "$installer"
+          "${as_user[@]}" env "${settings_env[@]}" NOVA_TEST_MARKET="$market" \
+            GDK_BACKEND=x11 GDK_DEBUG=no-portals GTK_USE_PORTAL=0 GTK_A11Y=none GIO_USE_VFS=local \
+            dbus-run-session -- xvfb-run -a python3 -B tests/settings-smoke.py
 
           # Exercise the derivative path inside the disposable container.
           cp --dereference /etc/os-release release/original-os-release
           trap 'cp release/original-os-release /etc/os-release' EXIT
           printf 'ID=nova-test-derivative\nID_LIKE="linux arch"\n' > /etc/os-release
-          FCITX_DATA_HOME="$PWD/release/test-data" XDG_DATA_HOME="$PWD/release/test-share" \
-            "release/$package/install.sh"
-          test -x release/test-data/nova-tools/nova-settings
+          "${as_user[@]}" env FCITX_DATA_HOME="$user_home/derivative" XDG_DATA_HOME="$user_home/derivative-share" \
+            "$installer"
+          test -x "$user_home/derivative/nova-tools/nova-settings"
+
+          printf 'ID=nova-unrelated-fixture\nID_LIKE="linux archlike"\n' > /etc/os-release
+          if "${as_user[@]}" env FCITX_DATA_HOME="$user_home/unrelated" XDG_DATA_HOME="$user_home/unrelated-share" \
+            "$installer" > "$user_home/rejected.log" 2>&1; then
+            printf 'The installer accepted a distribution without the arch ID_LIKE token.\n' >&2
+            exit 1
+          fi
+          grep -Fq 'This package requires arch rolling on x86_64.' "$user_home/rejected.log"
+          test ! -e "$user_home/unrelated"
 
   publish:
     needs: verify-package
