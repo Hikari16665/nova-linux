@@ -17,7 +17,6 @@ from store import LAYOUT_TYPES, OPTIONS, THEMES, TYPES, Store
 
 APP_ID = "org.novaime.Settings"
 SITE = "https://github.com/Hikari16665/nova-linux"
-OVERVIEW = {"auto": "自动", "focus_only": "仅在焦点或辅码输入时", "off": "关闭"}
 
 
 def box(vertical=False, spacing=8):
@@ -183,8 +182,6 @@ class Settings(Gtk.Application):
             control = Gtk.CheckButton(label=text, active=values.get(key, default))
             control.connect("toggled", lambda widget, key=key: self.set_value(key, widget.get_active(), True))
             panel.append(control)
-        self.choose(panel, "自动展开备选", OVERVIEW, self.config.get("overview", "auto"),
-                    lambda value: self.set_value("overview", value))
         panel.append(label("单按 Shift 切换中英文。方言模糊音和自定义键位可在插件页启用。", "dim-label"))
 
     def look_page(self, panel):

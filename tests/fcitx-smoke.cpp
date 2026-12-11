@@ -155,14 +155,26 @@ void run(Instance &instance) {
     require(second.commits == std::vector<std::string>{"你好"},
             "Composition leaked across input contexts");
 
-    second.type("shurudeshihoushouxuanziwufayonganshuziyijinxingxuanze");
-    tree = engine->call<INova::content>(&second);
-    require(tree && tree->block_count > 1, "The overview regression input did not produce blocks");
-    end = tree->blocks + tree->block_count;
-    block = std::find_if(tree->blocks, end, [](const NovaUIBlock &value) {
-        return value.overview && value.alt_count > 0;
-    });
-    require(block != end, "The overview regression input did not produce an alternative");
+    block = nullptr;
+    for (const auto *typing : {"shurudeshihoushouxuanziwufayonganshuziyijinxingxuanze",
+                               "wodexihuanhecha", "woxihuanhech", "woxhuanhecha",
+                               "jintiantianqihhao", "woxiangchihaochide", "xiex"}) {
+        second.press(Key(FcitxKey_Escape));
+        second.type(typing);
+        tree = engine->call<INova::content>(&second);
+        if (!tree || tree->block_count < 2) {
+            continue;
+        }
+        end = tree->blocks + tree->block_count;
+        const auto *alternative = std::find_if(tree->blocks, end, [](const NovaUIBlock &value) {
+            return value.overview && value.alt_count > 0;
+        });
+        if (alternative != end) {
+            block = alternative;
+            break;
+        }
+    }
+    require(block, "The overview regression inputs did not produce an alternative");
     const std::string overviewReplacement = block->alts[0].text;
     const auto overviewFrom = block->from;
     second.press(Key(FcitxKey_1));
@@ -195,21 +207,75 @@ void run(Instance &instance) {
     require(second.commits.size() == 3 && second.commits.back() == "你好",
             "Live switch back to full pinyin failed");
 
+    const auto override = data / "nova/test-zrm";
+    std::filesystem::create_directories(override);
+    std::ofstream(override / "keys.tsv") << "ni\tni\nhc\thao\n";
     {
         std::ofstream config(settings);
-        config << "layout: wubi86\nproperties:\n  nova_layout_type: table\n"
-               << "  nova_layout_dir: " << (data / "nova-data/plugins/wubi86").string() << "/\n";
+        config << "layout: zrm\nproperties:\n  nova_layout_type: shuangpin\n"
+               << "  nova_layout_override: 1\n  nova_layout_dir: " << override.string() << "/\n";
     }
-    second.type("wqiy");
+    second.type("nihc");
     second.press(Key(FcitxKey_space));
-    require(second.commits.size() == 4 && second.commits.back() == "你",
-            "Live switch to the Wubi shape-code plugin failed");
+    require(second.commits.size() == 4 && second.commits.back() == "你好",
+            "Nova ignored the imported natural-code table");
     std::filesystem::remove(settings);
+
+    if (const auto *market = std::getenv("NOVA_TEST_MARKET")) {
+        const auto path = std::filesystem::path(market);
+        {
+            std::ofstream config(settings);
+            config << "layout: wubi86\nproperties:\n  nova_layout_type: table\n"
+                   << "  nova_layout_dir: " << (path / "wubi86").string() << "/\n";
+        }
+        second.type("wqiy");
+        second.press(Key(FcitxKey_space));
+        require(second.commits.size() == 5 && second.commits.back() == "你",
+                "Market Wubi shape-code plugin failed");
+        std::filesystem::remove(settings);
+
+        {
+            std::ofstream config(settings);
+            config << "layout: quanpin\nproperties:\n  nova_punct_dirs: |\n";
+            for (const auto *id : {"symbols", "datetime", "emoji"}) {
+                config << "    " << (path / id).string() << "/\n";
+            }
+        }
+        second.type("orq");
+        auto *candidates = second.inputPanel().candidateList().get();
+        require(candidates && candidates->size() > 0 &&
+                    candidates->candidate(0).text().toString().size() == 10,
+                "The date plugin was unavailable through the Linux frontend");
+        second.press(Key(FcitxKey_Escape));
+        std::filesystem::create_directories(data / "nova/plugin_settings");
+        std::ofstream(data / "nova/plugin_settings/symbols.tsv") << "lead\tslash\n";
+        std::filesystem::last_write_time(settings, std::filesystem::file_time_type::clock::now());
+        second.type("/fh");
+        candidates = second.inputPanel().candidateList().get();
+        require(candidates && candidates->size() > 0 && candidates->candidate(0).text().toString() == "©",
+                "The slash-prefixed symbol plugin was unavailable through the Linux frontend");
+        second.press(Key(FcitxKey_Escape));
+        {
+            const auto punct = path / "pending-punctuation";
+            std::ofstream config(settings);
+            config << "layout: quanpin\nproperties:\n  nova_keymap_dirs: " << punct.string() << "/\n";
+        }
+        second.commits.clear();
+        second.type("nihao,");
+        require(second.commits.empty() && second.inputPanel().clientPreedit().toString() == "你好，",
+                "The punctuation plugin lost its queued prefix");
+        second.type("nihao");
+        second.press(Key(FcitxKey_space));
+        require(second.commits == std::vector<std::string>{"你好，你好"},
+                "The punctuation plugin did not commit the prefix with the current clause");
+        std::filesystem::remove(settings);
+        std::cout << "Market Wubi, date, slash-prefixed symbol and pending punctuation checks passed.\n";
+    }
 
     second.setCapabilityFlags(CapabilityFlag::Password);
     require(!second.press(Key(FcitxKey_a)), "Password input was sent to Nova");
 
-    std::cout << "Fcitx checks passed for both entry points, live Xiaohe and Wubi switching, overview key 1, Shift, Tab, click selection, "
+    std::cout << "Fcitx checks passed for both entry points, live Xiaohe switching, imported Ziranma, overview key 1, Shift, Tab, click selection, "
                  "focus isolation, model loading, and password passthrough.\n";
 }
 

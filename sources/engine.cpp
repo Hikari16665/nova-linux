@@ -438,14 +438,15 @@ private:
             api_.set_property(session, "nova_layout_dir",
                               (quanpin ? property("nova_layout_dir") : std::string{}).c_str());
             for (const auto *name : {"nova_dicts", "nova_keymap_dirs", "nova_phrases_dirs",
-                                     "nova_algebra_dirs"}) {
+                                     "nova_algebra_dirs", "nova_punct_dirs"}) {
                 api_.set_property(session, name, property(name).c_str());
             }
+            api_.set_property(session, "nova_user_lua_dir", userData().c_str());
+            api_.set_property(session, "nova_lm_app", ic->program().c_str());
             api_.set_property(session, "nova_plugins_gen", std::to_string(settingsRevision_).c_str());
-            api_.set_property(session, "nova_overview_mode", setting("overview", "auto").c_str());
+            api_.set_property(session, "nova_overview_mode", "auto");
             if (current.settingsRevision != settingsRevision_) {
-                for (const auto *name : {"full_shape", "ascii_punct", "english", "sp_abbrev",
-                                         "last_alts", "quanpin_partial"}) {
+                for (const auto *name : {"full_shape", "ascii_punct", "english"}) {
                     api_.set_option(session, name, options(name).value_or(std::string_view(name) == "english"));
                 }
             }

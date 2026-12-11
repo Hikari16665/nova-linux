@@ -23,21 +23,19 @@ OPTIONS = {
     "full_shape": ("全角字符", False),
     "ascii_punct": ("中文状态下使用英文标点", False),
     "english": ("中英混输", True),
-    "sp_abbrev": ("双拼简拼", False),
-    "last_alts": ("始终列出末词备选", False),
-    "quanpin_partial": ("全拼补全", False),
     "inline_candidate": ("在输入框中显示首选", True),
 }
 TYPES = {
     "shuangpin": "双拼", "table": "形码", "aux": "辅助码", "dict": "词库",
-    "theme": "主题", "keymap": "键位", "phrase": "短语", "algebra": "拼写规则",
+    "theme": "主题", "keymap": "键位", "phrase": "短语", "algebra": "拼写规则", "punct": "符号与标点",
 }
-DEFAULT_ENABLED = {"zrm", "flypy", "mspy", "sogou", "aux-wx", "aux-wubi"}
+DEFAULT_ENABLED = {"zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"}
 THEMES = {"auto": "跟随系统", "light": "浅色", "dark": "深色",
           "colorblind-light": "浅色高辨识度", "colorblind": "深色高辨识度"}
 LAYOUT_TYPES = {"shuangpin", "table"}
 PROPERTIES = {"dict": "nova_dicts", "keymap": "nova_keymap_dirs",
-              "phrase": "nova_phrases_dirs", "algebra": "nova_algebra_dirs"}
+              "phrase": "nova_phrases_dirs", "algebra": "nova_algebra_dirs",
+              "punct": "nova_punct_dirs"}
 MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -86,6 +84,33 @@ def read_package(path):
     if errors or manifest is None:
         raise ValueError("\n".join(errors or ["缺少 manifest.yaml。"]))
     return files, manifest
+
+
+def upgrade_aux_payload(files, text):
+    manifest, errors = novaplugin.parse_manifest(text)
+    if errors:
+        raise ValueError("\n".join(errors))
+    if manifest.get("type") != "aux" or "aux.tsv" not in files or "codes.tsv" in files:
+        return files, text
+
+    # Preserve the hash from the old manifest. The current validator checks
+    # it after the rename, so an altered file cannot be silently re-sealed.
+    hashes = manifest.get("files")
+    if not isinstance(hashes, dict) or "aux.tsv" not in hashes or "codes.tsv" in hashes:
+        raise ValueError("辅助码插件的清单缺少唯一的 aux.tsv 条目。")
+    renamed = {("codes.tsv" if filename == "aux.tsv" else filename): checksum
+               for filename, checksum in hashes.items()}
+    if any(not novaplugin.FILE_RE.fullmatch(name) or not isinstance(checksum, str)
+           or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum)
+           for name, checksum in renamed.items()):
+        raise ValueError("辅助码插件的清单包含无效的文件名或 SHA-256。")
+    mapping = "files:\n" + "".join(f"  {name}: {checksum}\n" for name, checksum in sorted(renamed.items()))
+    updated, count = re.subn(r"(?m)^files:[^\n]*(?:\n[ \t]+[^\n]*)*\n?", lambda _: mapping, text)
+    if count != 1:
+        raise ValueError("辅助码插件的清单缺少唯一的 aux.tsv 条目。")
+    files = dict(files)
+    files["codes.tsv"] = files.pop("aux.tsv")
+    return files, updated
 
 
 def atomic_text(path, text):
@@ -210,7 +235,7 @@ class Store:
         return path + "/"
 
     def import_plugin(self, source):
-        files, text = read_package(source)
+        files, text = upgrade_aux_payload(*read_package(source))
         manifest, errors = novaplugin.parse_manifest(text)
         if errors:
             raise ValueError("\n".join(errors))
@@ -239,6 +264,39 @@ class Store:
             config.setdefault("imported", {})[pid] = fingerprint
             config.setdefault("enabled", {})[pid] = True
         return manifest["name"], warnings
+
+    def upgrade(self):
+        if not self.settings.is_file():
+            return
+        with self.edit() as config:
+            for pid, plugin in self.plugins(config).items():
+                if not plugin.imported or plugin.type != "aux" or not (plugin.path / "aux.tsv").is_file():
+                    continue
+                files, before = read_package(plugin.path)
+                files, updated = upgrade_aux_payload(files, before)
+                manifest, errors, _ = novaplugin.check(files, updated)
+                if errors or manifest.get("id") != pid:
+                    raise ValueError(f"{pid}：{', '.join(errors) or '插件 ID 不匹配'}")
+                fingerprint = hashlib.sha256(updated.encode()).hexdigest()
+
+                def populate(path):
+                    (path / "manifest.yaml").write_text(updated, encoding="utf-8")
+                    for name, content in files.items():
+                        (path / name).write_bytes(content)
+
+                snapshot(self.user / "plugins" / pid, fingerprint, populate)
+                config["imported"][pid] = fingerprint
+
+            for key in ("sp_abbrev", "last_alts", "quanpin_partial"):
+                config.get("options", {}).pop(key, None)
+            config.pop("overview", None)
+            if config.get("aux_build"):
+                current = self.plugins(config).get(config.get("aux"))
+                if current and current.type == "aux" and self.enabled(config, current):
+                    config["aux_build"] = str(self.compile_aux(current))
+                else:
+                    config.pop("aux_build")
+                    config["aux"] = "aux-zrm"
 
     def change_plugin(self, pid, enabled=None):
         with self.edit() as config:
@@ -279,7 +337,7 @@ class Store:
         # Read the same condensed no-aux entries used to build the stock lexicon.
         shared = self.shared.resolve(strict=True)
         source = shared / "aux-base.tsv.gz"
-        aux = (plugin.path / "aux.tsv").read_bytes()
+        aux = (plugin.path / "codes.tsv").read_bytes()
         key = hashlib.sha256(os.fsencode(shared) + b"\0" + aux).hexdigest()
         deploy = self.data / "nova-tools/nova-deploy"
 

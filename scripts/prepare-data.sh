@@ -24,14 +24,40 @@ download "$dict_url" "$downloads/zrm.zip"
 printf '%s  %s\n' cd4ce8e745fbedd5a269f80e92023a7f88e8a994e8ded26b2192e8e0a4e5e644 "$downloads/zrm.zip" | sha256sum --check
 tables=(zi.pro jichu.pro cuoyin.pro duoyin.pro diming.pro mingren.pro yiren.pro)
 if [[ ! -s "$downloads/nova_wx.dict.yaml" || ! -s "$downloads/nova_wx_jp.dict.yaml" ||
-      "$downloads/zrm.zip" -nt "$downloads/nova_wx.dict.yaml" ]]; then
+      "$downloads/zrm.zip" -nt "$downloads/nova_wx.dict.yaml" ||
+      "$root/scripts/wanxiang/wx2nova.py" -nt "$downloads/nova_wx.dict.yaml" ]]; then
     unzip -oq "$downloads/zrm.zip" -d "$downloads/zrm"
     python3 -I "$root/scripts/wanxiang/wx2nova.py" \
         "$downloads/zrm/dicts" "$downloads/nova_wx.dict.yaml" nova_wx "${tables[@]}"
 fi
 
+# Regenerate the shipped core auxiliary tables against the pinned lexicon release.
+declare -A aux_sha=(
+    [zrm]=cd4ce8e745fbedd5a269f80e92023a7f88e8a994e8ded26b2192e8e0a4e5e644
+    [flypy]=9080f333dbd7006d91d0ae8b22f79e4b479ed42142364ec3b6a8ca6fc2d8b588
+    [moqi]=13bb744be26baae2d104120116415c069929928c54559f259005f327ca2a4c49
+)
+for scheme in zrm flypy moqi; do
+    source="$downloads/$scheme.zip"
+    table="$downloads/aux-$scheme.tsv"
+    download "${dict_url%/*}/rime-wanxiang-$scheme-fuzhu.zip" "$source"
+    printf '%s  %s\n' "${aux_sha[$scheme]}" "$source" | sha256sum --check
+    if [[ ! -s "$table" || "$source" -nt "$table" ||
+          "$root/scripts/wanxiang/aux_tables.py" -nt "$table" ]]; then
+        unzip -oq "$source" -d "$downloads/$scheme"
+        python3 -IB "$root/scripts/wanxiang/aux_tables.py" aux \
+            "$downloads/$scheme/dicts" "$table.part" "${tables[@]}"
+        mv -f -- "$table.part" "$table"
+    fi
+done
+
 cp -R -- "$root/nova-schema/." "$stage/"
 cp -R -- "$root/plugins/." "$stage/plugins/"
+for scheme in zrm flypy moqi; do
+    plugin="$stage/plugins/aux-$scheme"
+    cp -- "$downloads/aux-$scheme.tsv" "$plugin/codes.tsv"
+    python3 -IB "$root/settings/novaplugin.py" seal "$plugin"
+done
 cp -- "$root/.deps/rime-prelude/"{key_bindings,punctuation}.yaml "$stage/"
 cp -- "$root/nova-ui/themes/"*.yaml "$stage/nova_themes/"
 cp -- "$downloads/"{gpt2.gguf,charmap.tsv} "$stage/nova_lm/"
