@@ -36,6 +36,10 @@ nova_patch="$root/nova-lm/librime-nova.patch"
 if ! git -C "$deps/librime" apply --reverse --check "$nova_patch" 2>/dev/null; then
     git -C "$deps/librime" apply "$nova_patch"
 fi
+lua_patch="$root/nova-lm/librime-lua-gc.patch"
+if ! git -C "$deps/librime-lua" apply --reverse --check "$lua_patch" 2>/dev/null; then
+    git -C "$deps/librime-lua" apply "$lua_patch"
+fi
 mkdir -p "$deps/librime/plugins/nova-lm"
 ln -sfn "$root/nova-lm/CMakeLists.txt" "$deps/librime/plugins/nova-lm/CMakeLists.txt"
 ln -sfn "$deps/librime-lua" "$deps/librime/plugins/lua"

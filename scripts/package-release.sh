@@ -2,18 +2,19 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 tag=${1:-}
-if [[ $# != 2 || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ || $(uname -m) != x86_64 ]]; then
-    printf 'Usage: %s vX.Y.Z-rc.N OUTPUT_DIRECTORY (x86_64)\n' "$0" >&2
+if [[ $# != 2 || ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ || $(uname -m) != x86_64 ]]; then
+    printf 'Usage: %s vX.Y.Z[-rc.N] OUTPUT_DIRECTORY (x86_64)\n' "$0" >&2
     exit 2
 fi
 
 . /etc/os-release
-case "$ID/${VERSION_ID:-rolling}" in
-    arch/*) target=arch; version=rolling; mode=--nova-panel ;;
-    ubuntu/26.04) target=ubuntu-26.04; version=$VERSION_ID; mode=--standard-panel ;;
-    debian/13) target=debian-13; version=$VERSION_ID; mode=--standard-panel ;;
-    *) printf 'Unsupported build system: %s\n' "${PRETTY_NAME:-$ID}" >&2; exit 1 ;;
-esac
+if [[ "$ID" != arch && " ${ID_LIKE:-} " != *" arch "* ]]; then
+    printf 'Unsupported build system: %s\n' "${PRETTY_NAME:-$ID}" >&2
+    exit 1
+fi
+target=arch
+version=rolling
+mode=--nova-panel
 
 build="$root/.build"
 if [[ ! -x "$build/stage/bin/nova-deploy" || ! -s "$build/stage/lib/libnova.so" || ! -s "$build/nova-data/build/nova.prism.bin" ||
@@ -39,7 +40,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 exec "$root/package/install.sh" "$@"
 INSTALLER
 chmod +x "$bundle/install.sh"
-printf '%s %s %s\n' "$ID" "$version" "$mode" >"$bundle/package/target"
+printf '%s %s %s\n' "$target" "$version" "$mode" >"$bundle/package/target"
 printf '%s\n' "$tag" >"$bundle/VERSION"
 install -m644 "$root/package/README.md" "$bundle/README.md"
 install -m644 "$root/"{LICENSE.txt,CHANGELOG.md} "$bundle/"

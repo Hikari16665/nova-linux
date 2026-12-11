@@ -1,0 +1,9 @@
+{
+  "macos": {
+    "tag": "v1.0.5.5",
+    "commit": "189a5dba2676e959496fc9e4c7659256d2ff5049"
+  },
+  "plugins": {
+    "commit": "63641dfc56c5e167f045fad44ac917f4f0a0a65c"
+  }
+}

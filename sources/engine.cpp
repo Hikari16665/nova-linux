@@ -2,6 +2,7 @@
 #include "rime-runtime.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include <fcitx-utils/capabilityflags.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/log.h>
 #include <fcitx-utils/misc.h>
@@ -67,6 +69,7 @@ public:
     std::size_t settingsRevision = 0;
     std::string layout;
     std::shared_ptr<const NovaUIContent> content;
+    std::unique_ptr<EventSourceTime> idleTimer;
 
 private:
     RimeApi &api_;
@@ -438,14 +441,15 @@ private:
             api_.set_property(session, "nova_layout_dir",
                               (quanpin ? property("nova_layout_dir") : std::string{}).c_str());
             for (const auto *name : {"nova_dicts", "nova_keymap_dirs", "nova_phrases_dirs",
-                                     "nova_algebra_dirs"}) {
+                                     "nova_algebra_dirs", "nova_punct_dirs", "nova_hooks"}) {
                 api_.set_property(session, name, property(name).c_str());
             }
+            api_.set_property(session, "nova_user_lua_dir", userData().c_str());
+            api_.set_property(session, "nova_lm_app", ic->program().c_str());
             api_.set_property(session, "nova_plugins_gen", std::to_string(settingsRevision_).c_str());
-            api_.set_property(session, "nova_overview_mode", setting("overview", "auto").c_str());
+            api_.set_property(session, "nova_overview_mode", "auto");
             if (current.settingsRevision != settingsRevision_) {
-                for (const auto *name : {"full_shape", "ascii_punct", "english", "sp_abbrev",
-                                         "last_alts", "quanpin_partial"}) {
+                for (const auto *name : {"full_shape", "ascii_punct", "english"}) {
                     api_.set_option(session, name, options(name).value_or(std::string_view(name) == "english"));
                 }
             }
@@ -468,6 +472,9 @@ private:
 
     void clear(InputContext *ic) {
         auto &current = state(ic);
+        if (current.idleTimer) {
+            current.idleTimer->setEnabled(false);
+        }
         if (!current.session) {
             return;
         }
@@ -514,6 +521,52 @@ private:
         }
         ic->updatePreedit();
         ic->updateUserInterface(UserInterfaceComponent::InputPanel);
+        scheduleIdle(ic, session);
+    }
+
+    void scheduleIdle(InputContext *ic, RimeSessionId session) {
+        auto &timer = state(ic).idleTimer;
+        const char *input = api_.get_input(session);
+        char raw[16]{};
+        int ms = 0;
+        if (input && *input && !api_.get_option(session, "ascii_mode") &&
+            api_.get_property(session, "nova_idle_ms", raw, sizeof(raw)) && raw[sizeof(raw) - 1] == '\0') {
+            const auto delay = std::string_view(raw);
+            const auto end = delay.data() + delay.size();
+            const auto result = std::from_chars(delay.data(), end, ms);
+            if (result.ec != std::errc{} || result.ptr != end) {
+                ms = 0;
+            }
+        }
+        if (ms <= 0) {
+            if (timer) {
+                timer->setEnabled(false);
+            }
+            return;
+        }
+
+        const auto deadline = now(CLOCK_MONOTONIC) + std::clamp(ms, 50, 10000) * 1000;
+        if (!timer) {
+            timer = instance_->eventLoop().addTimeEvent(CLOCK_MONOTONIC, deadline, 0,
+                                                         [this, ic](EventSourceTime *, uint64_t) {
+                const auto method = instance_->inputMethod(ic);
+                if (!ic->hasFocus() || sensitive(ic) || (method != "nova" && method != "nova-zrm")) {
+                    return true;
+                }
+                const auto session = ensureSession(ic, method == "nova");
+                const char *input = session ? api_.get_input(session) : nullptr;
+                if (input && *input) {
+                    api_.set_property(session, "nova_idle_fired", "1");
+                    api_.process_key(session, FcitxKey_F20, 0);
+                    consumeCommit(ic, session);
+                    update(ic, session);
+                }
+                return true;
+            });
+        } else {
+            timer->setTime(deadline);
+        }
+        timer->setOneShot();
     }
 
     Instance *instance_;

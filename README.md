@@ -1,16 +1,16 @@
 <img src="resources/brand/xingyu-512.png" width="96" alt="星语">
 
-# Nova 星语输入法（Linux）
+# Nova 星语 Linux 移植目录
 
-Nova 星语输入法的社区 Linux 移植，基于 Fcitx 5，已在 KDE Plasma Wayland 下验证。包含全拼和自然码双拼，使用上游约 116 MB 的 GPT‑2 模型，在本机逐键给整句候选重新打分。彩色候选窗复用 `nova-ui` 的分块、排版、主题和改词逻辑，位置由 Fcitx 5 和 KWin 处理。
+各发行版由各自的维护者提供安装包。下载地址、SHA-256 和对应的星语版本登记在 [ports.json](ports.json)。
 
-支持 Arch Linux、Ubuntu 26.04 LTS 和 Debian 13 的 x86_64 系统，CPU 需支持 AVX2。Arch 安装包使用 Nova 彩色候选窗，Ubuntu 和 Debian 安装包使用 Fcitx 5 普通候选窗。
+| 发行版 | 维护者 | 状态 |
+| --- | --- | --- |
+| Arch Linux · x86_64 | [Hikari16665](https://github.com/Hikari16665) | 准备中 |
+| Ubuntu | 待认领 | 待认领 |
+| Debian | 待认领 | 待认领 |
 
-[安装说明](INSTALL.md) · [更新记录](CHANGELOG.md) · [GPL-3.0](LICENSE.txt)
-
-## 安装
-
-从 [GitHub Releases](https://github.com/Hikari16665/nova-linux/releases) 下载对应系统的安装包，按[发布包说明](package/README.md)校验并解压，运行 `./install.sh`。也可以按[源码构建说明](INSTALL.md)本地编译。安装后在 Fcitx 5 中启用 Nova。
+Arch 移植基于 Fcitx 5，使用 Nova 彩色候选窗，CPU 需支持 AVX2。安装和源码构建参见 [Arch 说明](INSTALL.md)。新增移植和更新安装包参见 [目录登记方式](docs/ports.md)。
 
 ## 使用
 

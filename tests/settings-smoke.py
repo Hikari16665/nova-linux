@@ -26,6 +26,50 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def finish_tasks(app):
+    context = GLib.MainContext.default()
+    while app.busy:
+        context.iteration(True)
+
+
+def descendants(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
+def verify_market_settings(app, market):
+    from gi.repository import Gtk
+
+    app.import_files([market / "symbols", market / "idle-reveal"])
+    finish_tasks(app)
+    app.stack.set_visible_child_name("plugins")
+    controls = app.panel("plugins")
+    lead = next(widget for widget in descendants(controls) if isinstance(widget, Gtk.DropDown) and
+                widget.get_model().get_string(0).startswith("o 键"))
+    require(lead.get_selected() == 0, f"The imported symbol lead key defaulted to {lead.get_selected()}")
+    lead.set_selected(1)
+    finish_tasks(app)
+
+    checkbox = next(widget for widget in descendants(app.panel("plugins"))
+                    if isinstance(widget, Gtk.CheckButton))
+    checkbox.set_active(False)
+    finish_tasks(app)
+
+    delay = next(widget for widget in descendants(app.panel("plugins")) if isinstance(widget, Gtk.SpinButton))
+    delay.set_value(0.5)
+    finish_tasks(app)
+
+    store = app.store
+    plugins = store.plugins(store.read())
+    require(store.plugin_settings(plugins["symbols"])["lead"] == "slash", "The slash setting was not saved")
+    timing = store.plugin_settings(plugins["idle-reveal"])
+    require(timing == {"auto_show": "false", "idle_sec": "0.5"}, "The hook settings were not saved")
+    print("Market plugin settings controls passed.")
+
+
 def main():
     data = Path(os.environ["FCITX_DATA_HOME"])
     installed = load_settings(data / "nova-tools")
@@ -47,9 +91,7 @@ def main():
             archive.writestr("manifest.yaml", manifest)
             archive.writestr("phrases.tsv", payload)
         app.import_files([package])
-        context = GLib.MainContext.default()
-        while app.busy:
-            context.iteration(True)
+        finish_tasks(app)
         config = store.read()
         plugin = store.plugins(config)["smoke-phrase"]
         require(store.enabled(config, plugin), "Imported plugin was not enabled")
@@ -78,15 +120,15 @@ def main():
     dialogs = [win for win in Gtk.Window.get_toplevels() if isinstance(win, Gtk.Dialog)]
     require(len(dialogs) == 1, "The custom theme editor did not open")
     dialogs[0].response(Gtk.ResponseType.ACCEPT)
-    context = GLib.MainContext.default()
-    while app.busy:
-        context.iteration(True)
+    finish_tasks(app)
     config = store.read()
     require(config["theme"] == "custom" and Path(config["theme_path"]).is_file(),
             "The custom theme was not saved")
 
     app.stack.set_visible_child_name("options")
     require(app.stack.get_visible_child_name() == "options", "Could not open the options page")
+    if market := os.environ.get("NOVA_TEST_MARKET"):
+        verify_market_settings(app, Path(market))
     app.window.destroy()
     print("Settings window, data plugin import, activation, disable and removal passed.")
 

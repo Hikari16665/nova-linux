@@ -1,37 +1,15 @@
 # Nova 星语 Linux 安装包
 
-选择与你的系统匹配的 x86_64 安装包。模型、词库及编译好的输入法都已随包分发。CPU 需支持 AVX2。
-
-| 安装包标识 | 系统 | 候选窗 |
-| --- | --- | --- |
-| `arch-x86_64` | Arch Linux | Nova 彩色候选窗 |
-| `ubuntu-26.04-x86_64` | Ubuntu 26.04 LTS | Fcitx 5 普通候选窗 |
-| `debian-13-x86_64` | Debian 13 | Fcitx 5 普通候选窗 |
-
-三个安装包都支持全拼、自然码双拼、Shift 中英文切换和本地 GPT-2 整句重排。
+本包面向 Arch Linux 及声明 `ID_LIKE=arch` 的衍生发行版，要求 x86_64 和 AVX2。随包提供 Nova 彩色候选窗、输入引擎、模型和词库。
 
 ## 依赖
-
-Arch Linux
 
 ```bash
 sudo pacman -S --needed fcitx5 python leveldb marisa opencc yaml-cpp \
   cairo pango gdk-pixbuf2 librsvg yoga libxcb xcb-util xcb-util-wm wayland
 ```
 
-Ubuntu 26.04 LTS
-
-```bash
-sudo apt install fcitx5 python3 libleveldb1d libmarisa1 libopencc1.1 libyaml-cpp0.8
-```
-
-Debian 13
-
-```bash
-sudo apt install fcitx5 python3 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp0.8
-```
-
-使用「Nova 星语设置」时，Arch 另装 `gtk4 python-gobject shared-mime-info`，Ubuntu 和 Debian 另装 `gir1.2-gtk-4.0 python3-gi shared-mime-info`。
+使用「Nova 星语设置」时另装 `gtk4 python-gobject shared-mime-info`。
 
 ## 安装和升级
 
@@ -39,7 +17,7 @@ sudo apt install fcitx5 python3 libleveldb1d libmarisa0 libopencc1.1 libyaml-cpp
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf nova-linux-版本-系统-x86_64.tar.gz
+tar -xzf nova-linux-版本-arch-x86_64.tar.gz
 ```
 
 进入解压出的目录，以普通用户运行 `./install.sh`。完成后重载 Fcitx 5，在输入法列表中添加「Nova 星语（全拼）」或「Nova 星语（自然码）」。应用菜单和 Fcitx 输入法菜单提供「Nova 星语设置」，可切换打法和管理插件。升级时用新版安装包重复同一流程。KDE Wayland 用户可以在系统设置的「虚拟键盘」中切到「无」，应用后再切回 Fcitx 5。包内的 `docs/compatibility.md` 说明了不同桌面和应用的使用方式。

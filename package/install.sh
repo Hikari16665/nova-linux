@@ -8,7 +8,11 @@ default_mode=--nova-panel
 if [[ -f "$root/package/target" ]]; then
     read -r target version default_mode <"$root/package/target"
     . /etc/os-release
-    if [[ $(uname -m) != x86_64 || "$ID" != "$target" ||
+    detected=$ID
+    if [[ "$target" == arch && " ${ID_LIKE:-} " == *" arch "* ]]; then
+        detected=arch
+    fi
+    if [[ $(uname -m) != x86_64 || "$detected" != "$target" ||
           ( "$version" != rolling && "${VERSION_ID:-}" != "$version" ) ]]; then
         printf 'This package requires %s %s on x86_64. Detected %s.\n' \
             "$target" "$version" "${PRETTY_NAME:-$ID} ($(uname -m))" >&2
@@ -107,6 +111,18 @@ if [[ ! -d "$release" ]]; then
     fi
     mv -T -- "$pending" "$release"
 fi
+
+# Validate and rebuild user plugins against this release before changing the active paths.
+python3 -IB - "$root/settings" "$data_dir" "$release" <<'PYTHON'
+import sys
+from pathlib import Path
+
+tools, data, release = map(Path, sys.argv[1:])
+sys.path.insert(0, str(tools))
+from store import Store
+
+Store(data, shared=release / "data", deploy=release / "bin/nova-deploy").upgrade(data / "nova-data")
+PYTHON
 
 link="$runtime/.nova-data-link"
 ln -sfn -- "$release/data" "$link"
