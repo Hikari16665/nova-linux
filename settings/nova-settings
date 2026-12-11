@@ -13,7 +13,8 @@ from pathlib import Path
 import re
 from threading import Thread
 
-from store import LAYOUT_TYPES, OPTIONS, THEMES, TYPES, Store
+from novaplugin import parse_finite_num
+from store import LAYOUT_TYPES, OPTIONS, THEMES, TYPES, Store, setting_choices
 
 APP_ID = "org.novaime.Settings"
 SITE = "https://github.com/Hikari16665/nova-linux"
@@ -252,11 +253,8 @@ class Settings(Gtk.Application):
             description.append(label(" · ".join(item for item in metadata if item), "dim-label"))
             if plugin.manifest.get("description"):
                 description.append(label(plugin.manifest["description"]))
-            if plugin.type == "punct" and "lead" in plugin.manifest.get("settings", {}):
-                self.choose(description, "前导键", {"o": "o", "slash": "/"},
-                            self.store.punctuation_lead(plugin),
-                            lambda value, p=plugin: self.task(
-                                lambda: self.store.set_punctuation_lead(p, value)))
+            if plugin.type in {"hook", "punct"}:
+                self.plugin_controls(description, plugin)
             row.append(description)
             switch = Gtk.Switch(active=self.store.enabled(self.config, plugin), valign=Gtk.Align.CENTER)
             switch.update_property([Gtk.AccessibleProperty.LABEL], [plugin.manifest["name"]])
@@ -272,6 +270,35 @@ class Settings(Gtk.Application):
                 row.append(remove)
             panel.append(row)
             panel.append(Gtk.Separator())
+
+    def plugin_controls(self, panel, plugin):
+        values = self.store.plugin_settings(plugin)
+        for key, spec in plugin.manifest.get("settings", {}).items():
+            title = spec["label"]
+            value = values[key]
+            kind = spec["type"]
+
+            def save(value, key=key):
+                self.task(lambda: self.store.set_plugin_setting(plugin, key, value))
+
+            if kind == "select":
+                choices = setting_choices(spec)
+                self.choose(panel, title, choices, value if value in choices else spec["default"], save)
+            elif kind == "bool":
+                control = Gtk.CheckButton(label=title, active=value in {"true", "1"})
+                control.connect("toggled", lambda widget, save=save: save("true" if widget.get_active() else "false"))
+                panel.append(control)
+            elif kind == "slider":
+                row = box()
+                unit = spec.get("unit")
+                row.append(label(f"{title}（{unit}）" if unit else title))
+                control = Gtk.SpinButton.new_with_range(float(spec["min"]), float(spec["max"]),
+                                                        float(spec.get("step") or 1))
+                number = parse_finite_num(value)
+                control.set_value(float(spec["default"]) if number is None else number)
+                control.connect("value-changed", lambda widget, save=save: save(str(widget.get_value())))
+                row.append(control)
+                panel.append(row)
 
     def choose_import(self, folder):
         action = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN

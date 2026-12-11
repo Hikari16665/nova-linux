@@ -52,7 +52,48 @@ def wait_for(predicate, description, seconds=10):
     raise RuntimeError(description)
 
 
-def verify_input(bus, with_rime, aux=None):
+def send_keys(context, keys):
+    for char, code in keys:
+        context.ProcessKeyEvent(ord(char), code, 0)
+        context.ProcessKeyEvent(ord(char), code, RELEASE)
+
+
+def verify_market(store, market, context, commits, preedits):
+    for name in ("symbols", "sp-tail-initial", "idle-reveal"):
+        store.import_plugin(market / name)
+    plugins = store.plugins(store.read())
+    store.set_plugin_setting(plugins["symbols"], "lead", "slash")
+    commits.clear()
+    send_keys(context, (("/", 53), ("f", 33), ("h", 35), (" ", 57)))
+    wait_for(lambda: bool(commits), "The imported symbol plugin did not commit")
+    if commits != ["©"]:
+        raise RuntimeError(f"Imported /fh: commits={commits!r}")
+
+    with store.edit() as config:
+        config["layout"] = "zrm"
+    store.set_plugin_setting(plugins["idle-reveal"], "idle_sec", "1")
+    commits.clear()
+    preedits.clear()
+    send_keys(context, (("n", 49),))
+    wait_for(lambda: bool(preedits), "The market hook did not start composing", seconds=0.8)
+    if "呢" in preedits:
+        raise RuntimeError("The market hook ignored the configured idle delay")
+    wait_for(lambda: "呢" in preedits, "The idle timer did not refresh the market hook candidate", seconds=4)
+    send_keys(context, ((" ", 57),))
+    wait_for(lambda: bool(commits), "The market hook candidate did not commit")
+    if commits != ["呢"]:
+        raise RuntimeError(f"Imported single-key candidate: commits={commits!r}")
+
+    store.change_plugin("sp-tail-initial", False)
+    commits.clear()
+    send_keys(context, (("n", 49), (" ", 57)))
+    wait_for(lambda: bool(commits), "Typing after disabling a market hook did not commit")
+    if commits != ["n"]:
+        raise RuntimeError(f"Disabled single-key hook: commits={commits!r}")
+    print("nova: imported symbol settings, idle market hook and live disabling passed")
+
+
+def verify_input(bus, with_rime, aux=None, store=None, market=None):
     controller = dbus.Interface(bus.get_object("org.fcitx.Fcitx5", "/controller"), CONTROLLER)
     ibus = dbus.Interface(bus.get_object(IBUS, "/org/freedesktop/IBus"), IBUS)
     path = ibus.CreateInputContext("nova-ibus-smoke")
@@ -81,9 +122,7 @@ def verify_input(bus, with_rime, aux=None):
                 return True
             if time.monotonic() >= next_attempt:
                 context.Reset()
-                for char, code in NIHAO_KEYS:
-                    context.ProcessKeyEvent(ord(char), code, 0)
-                    context.ProcessKeyEvent(ord(char), code, RELEASE)
+                send_keys(context, NIHAO_KEYS)
                 next_attempt = time.monotonic() + 1
             return False
 
@@ -105,23 +144,21 @@ def verify_input(bus, with_rime, aux=None):
         if controller.CurrentInputMethod() != expected:
             raise RuntimeError(f"Fcitx's temporary switch did not select {expected}")
     commits.clear()
-    for char, code in NIHAO_KEYS:
-        context.ProcessKeyEvent(ord(char), code, 0)
-        context.ProcessKeyEvent(ord(char), code, RELEASE)
+    send_keys(context, NIHAO_KEYS)
     wait_for(lambda: commits == ["你好"], "Fcitx switched back to Nova but left its mode set to English", seconds=3)
     print("nova: Fcitx's temporary switch back to Nova restored Chinese input")
 
     if aux:
         commits.clear()
         context.Reset()
-        for char, code in (("n", 49), ("i", 23), ("W", 17), ("Q", 16), (" ", 57)):
-            context.ProcessKeyEvent(ord(char), code, 0)
-            context.ProcessKeyEvent(ord(char), code, RELEASE)
+        send_keys(context, (("n", 49), ("i", 23), ("W", 17), ("Q", 16), (" ", 57)))
         wait_for(lambda: bool(commits), "Nova did not commit after rebuilt Wubi auxiliary input")
         if commits != ["你"]:
             raise RuntimeError(f"Wubi auxiliary code niWQ: commits={commits!r}")
         print("nova: rebuilt Wubi auxiliary code niWQ committed 你")
 
+    if market is not None:
+        verify_market(store, market, context, commits, preedits)
     context.FocusOut()
 
 
@@ -130,6 +167,7 @@ def main():
     parser.add_argument("--with-rime", action="store_true", help="also test the installed fcitx5-rime add-on")
     parser.add_argument("--installer", type=Path, help="install an extracted release bundle using its default mode")
     parser.add_argument("--wubi-aux", action="store_true", help="locally rebuild and use the bundled Wubi auxiliary dictionary")
+    parser.add_argument("--market-dir", type=Path, help="test import and live use of plugins from nova-plugins/plugins")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     DBusGMainLoop(set_as_default=True)
@@ -161,10 +199,13 @@ def main():
             env.pop(name, None)
         installer = [args.installer.resolve()] if args.installer else [root / "scripts/install.sh", "--standard-panel"]
         subprocess.run(installer, env=env, check=True)
-        if args.wubi_aux:
+        store = None
+        if args.wubi_aux or args.market_dir:
             sys.path.insert(0, str(directory / "data/nova-tools"))
             from store import Store
-            Store(directory / "data").select_aux("aux-wubi")
+            store = Store(directory / "data")
+        if args.wubi_aux:
+            store.select_aux("aux-wubi")
 
         with start_process("dbus-daemon", "--session", "--nofork", "--print-address=1",
                            stdout=subprocess.PIPE, text=True) as daemon:
@@ -184,7 +225,7 @@ def main():
                     try:
                         wait_for(lambda: bus.name_has_owner(IBUS) and bus.name_has_owner("org.fcitx.Fcitx5"),
                                  "Fcitx did not register its controller and IBus frontend")
-                        verify_input(bus, args.with_rime, args.wubi_aux)
+                        verify_input(bus, args.with_rime, args.wubi_aux, store, args.market_dir)
                     except Exception:
                         print(log.read_text(encoding="utf-8", errors="replace"))
                         raise

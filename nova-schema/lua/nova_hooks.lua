@@ -334,7 +334,7 @@ local function parse_manifest_meta(dir)
     }
     local f = io.open(dir .. "manifest.yaml", "rb")
     if not f then return meta end
-    local text = f:read("a") or ""
+    local text = (f:read("a") or ""):gsub("^\239\187\191", "")
     f:close()
     local section = nil
     for raw in text:gsub("\r", ""):gmatch("[^\n]+") do
@@ -356,7 +356,10 @@ local function parse_manifest_meta(dir)
                         meta.hook_points = {}
                     else
                         section = nil
-                        if k == "priority" then
+                        if k == "id" then
+                            local id = unquote(v)
+                            if #id <= 64 and id:match("^[a-z0-9_-]+$") then meta.id = id end
+                        elseif k == "priority" then
                             local n = tonumber(unquote(v))
                             if n then meta.priority = math.floor(n) end
                         elseif k == "api_version" then
@@ -1214,8 +1217,8 @@ local function load_plugin(raw_dir, ctx, load_order)
     local code = f:read("a")
     f:close()
 
-    local id = plugin_id_from_dir(dir)
     local meta = parse_manifest_meta(dir)
+    local id = meta.id or plugin_id_from_dir(dir)
     if meta.api_version and meta.api_version > 2 then
         if log and log.error then
             log.error(string.format("nova_hooks: skipped '%s': unsupported api_version %s (max 2)", id, tostring(meta.api_version)))
@@ -1547,12 +1550,12 @@ M.translator = translator
 M.filter = filter
 
 -- 供非钩子插件（如 punct 的前导键）读设置：manifest settings 默认值 + plugin_settings/<id>.tsv。
--- dir 是插件目录（结尾带不带 / 都行），id 取目录名。返回 { key = value }，读不到就是默认值。
+-- Linux 的目录名可以是版本哈希，设置和数据始终按清单的 id 保存。
 function M.plugin_settings(dir, ctx)
     if type(dir) ~= "string" or dir == "" then return {} end
     local path = dir:match("[/\\]$") and dir or (dir .. "/")
-    local id = path:match("([^/\\]+)[/\\]$") or ""
     local meta = parse_manifest_meta(path)
+    local id = meta.id or plugin_id_from_dir(path)
     local values = load_PluginSettings(id, meta.specs, meta.defaults, user_root_dir(ctx))
     -- select 只认 options 里有的值，不然回到默认值。
     for k, spec in pairs(meta.specs) do

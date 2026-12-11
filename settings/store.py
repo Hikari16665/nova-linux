@@ -28,6 +28,7 @@ OPTIONS = {
 TYPES = {
     "shuangpin": "双拼", "table": "形码", "aux": "辅助码", "dict": "词库",
     "theme": "主题", "keymap": "键位", "phrase": "短语", "algebra": "拼写规则", "punct": "符号与标点",
+    "hook": "Lua 钩子",
 }
 DEFAULT_ENABLED = {"zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"}
 THEMES = {"auto": "跟随系统", "light": "浅色", "dark": "深色",
@@ -35,13 +36,19 @@ THEMES = {"auto": "跟随系统", "light": "浅色", "dark": "深色",
 LAYOUT_TYPES = {"shuangpin", "table"}
 PROPERTIES = {"dict": "nova_dicts", "keymap": "nova_keymap_dirs",
               "phrase": "nova_phrases_dirs", "algebra": "nova_algebra_dirs",
-              "punct": "nova_punct_dirs"}
+              "punct": "nova_punct_dirs", "hook": "nova_hooks"}
 MAX_BYTES = 32 * 1024 * 1024
 
 
 def fcitx_data():
     return Path(os.environ.get("FCITX_DATA_HOME") or
                 Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "fcitx5")
+
+
+def setting_choices(spec):
+    return {value.strip(): label.strip()
+            for item in spec["options"].split("|")
+            for value, _, label in [item.partition(":")]}
 
 
 @dataclass(frozen=True)
@@ -194,6 +201,9 @@ class Store:
             config["layout"] = "quanpin"
         for kind, prop in PROPERTIES.items():
             properties[prop] = "\n".join(self.plugin_dir(p) for p in enabled.values() if p.type == kind)
+        if properties["nova_hooks"]:
+            for directory in ("plugin_data", "plugin_settings"):
+                (self.user / directory).mkdir(mode=0o700, exist_ok=True)
         config["properties"] = properties
         theme = config.get("theme", "auto")
         path = self.theme_file(theme, enabled)
@@ -218,27 +228,40 @@ class Store:
             atomic_text(self.user / "theme.yaml", text)
             config["theme"] = "custom"
 
-    def punctuation_lead(self, plugin):
+    def plugin_settings(self, plugin):
+        specs = plugin.manifest.get("settings", {})
+        values = {key: spec["default"] for key, spec in specs.items()}
         path = self.user / "plugin_settings" / f"{plugin.id}.tsv"
         try:
             for line in path.read_text(encoding="utf-8").splitlines():
-                key, _, value = line.partition("\t")
-                if key == "lead":
-                    return value
+                key, sep, value = line.partition("\t")
+                if sep and key in specs:
+                    values[key] = value
         except FileNotFoundError:
             pass
-        return plugin.manifest.get("settings", {}).get("lead", {}).get("default", "o")
+        return values
 
-    def set_punctuation_lead(self, plugin, value):
-        if plugin.type != "punct" or value not in {"o", "slash"}:
-            raise ValueError("无效的符号前导键。")
+    def set_plugin_setting(self, plugin, key, value):
         with self.edit():
+            spec = plugin.manifest.get("settings", {}).get(key, {})
+            if not spec or any(char in value for char in "\t\r\n"):
+                raise ValueError("无效的插件设置。")
+            kind = spec["type"]
+            if kind == "select":
+                valid = value in setting_choices(spec)
+            elif kind == "bool":
+                valid = value in {"true", "false"}
+            else:
+                number = novaplugin.parse_finite_num(value)
+                valid = number is not None and float(spec["min"]) <= number <= float(spec["max"])
+            if not valid:
+                raise ValueError("插件设置值超出范围。")
             directory = self.user / "plugin_settings"
-            directory.mkdir(exist_ok=True)
+            directory.mkdir(mode=0o700, exist_ok=True)
             path = directory / f"{plugin.id}.tsv"
             fields = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-            fields = [line for line in fields if not line.startswith("lead\t")]
-            fields.append(f"lead\t{value}")
+            fields = [line for line in fields if not line.startswith(f"{key}\t")]
+            fields.append(f"{key}\t{value}")
             atomic_text(path, "\n".join(fields) + "\n")
 
     def aux_statistics(self):
@@ -264,7 +287,7 @@ class Store:
         if errors:
             raise ValueError("\n".join(errors))
         if manifest.get("type") not in TYPES:
-            raise ValueError("此版本支持数据插件。Lua 钩子和模型插件当前不可导入。")
+            raise ValueError("此版本尚未支持该插件类型。")
         manifest, errors, warnings = novaplugin.check(
             files, text, syllables=novaplugin.load_syllables(self.shared / "nova_quanpin.txt"),
             base=self.aux_statistics() if manifest["type"] == "aux" else None)
