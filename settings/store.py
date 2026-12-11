@@ -139,10 +139,11 @@ def snapshot(parent, key, populate):
 
 
 class Store:
-    def __init__(self, data=None):
+    def __init__(self, data=None, *, shared=None, deploy=None):
         self.data = (Path(data) if data is not None else fcitx_data()).absolute()
         self.user = self.data / "nova"
-        self.shared = self.data / "nova-data"
+        self.shared = Path(shared) if shared is not None else self.data / "nova-data"
+        self.deploy = Path(deploy) if deploy is not None else self.data / "nova-tools/nova-deploy"
         self.settings = self.user / "settings.json"
 
     def read(self):
@@ -288,14 +289,32 @@ class Store:
             config.setdefault("enabled", {})[pid] = True
         return manifest["name"], warnings
 
-    def upgrade(self):
+    def upgrade(self, previous_shared=None):
         if not self.settings.is_file():
             return
         with self.edit() as config:
-            for pid, plugin in self.plugins(config).items():
-                if not plugin.imported or plugin.type != "aux" or not (plugin.path / "aux.tsv").is_file():
-                    continue
-                files, before = read_package(plugin.path)
+            plugins = self.plugins(config)
+            sources = {pid: plugin.path for pid, plugin in plugins.items()
+                       if plugin.imported and plugin.type == "aux" and (plugin.path / "aux.tsv").is_file()}
+            if previous_shared is not None:
+                # Keep plugins the user already selected when they leave the bundled set.
+                active = {pid for pid, enabled in config.get("enabled", {}).items() if enabled}
+                active.update((config.get("layout"), config.get("aux")))
+                theme = config.get("theme", "")
+                if theme.startswith("plugin:"):
+                    active.add(theme.removeprefix("plugin:"))
+                for pid in active:
+                    if (not isinstance(pid, str) or not novaplugin.ID_RE.fullmatch(pid) or
+                            pid in plugins or pid in config.get("imported", {})):
+                        continue
+                    path = previous_shared / "plugins" / pid
+                    if (path / "manifest.yaml").is_file():
+                        sources[pid] = path
+
+            for pid, source in sorted(sources.items()):
+                files, before = read_package(source)
+                if pid == "wubi86" and pid not in plugins:
+                    before = re.sub(r"(?m)^name: 极点五笔 86$", "name: 五笔 86", before)
                 files, updated = upgrade_aux_payload(files, before)
                 manifest, errors, _ = novaplugin.check(files, updated)
                 if errors or manifest.get("id") != pid:
@@ -308,7 +327,7 @@ class Store:
                         (path / name).write_bytes(content)
 
                 snapshot(self.user / "plugins" / pid, fingerprint, populate)
-                config["imported"][pid] = fingerprint
+                config.setdefault("imported", {})[pid] = fingerprint
 
             for key in ("sp_abbrev", "last_alts", "quanpin_partial"):
                 config.get("options", {}).pop(key, None)
@@ -362,11 +381,10 @@ class Store:
         source = shared / "aux-base.tsv.gz"
         aux = (plugin.path / "codes.tsv").read_bytes()
         key = hashlib.sha256(os.fsencode(shared) + b"\0" + aux).hexdigest()
-        deploy = self.data / "nova-tools/nova-deploy"
 
         def populate(output):
             codes = {}
-            for line in aux.decode("utf-8").splitlines():
+            for line in aux.decode("utf-8-sig").splitlines():
                 if line and not line.startswith("#"):
                     char, values = line.split("\t")
                     codes[char] = values.split(",")
@@ -392,7 +410,7 @@ class Store:
                         ] if len(word) == len(syllables) else [[sp] for sp in syllables]
                         for sequence in itertools.islice(itertools.product(*alternatives), 4):
                             main.write(f"{word}\t{' '.join(sequence)}\t{count}\n")
-                subprocess.run([str(deploy), str(work)], check=True, timeout=300)
+                subprocess.run([str(self.deploy), str(work)], check=True, timeout=300)
                 for path in (work / "build").iterdir():
                     shutil.move(path, output / path.name)
 

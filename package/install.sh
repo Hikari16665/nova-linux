@@ -112,6 +112,18 @@ if [[ ! -d "$release" ]]; then
     mv -T -- "$pending" "$release"
 fi
 
+# Validate and rebuild user plugins against this release before changing the active paths.
+python3 -IB - "$root/settings" "$data_dir" "$release" <<'PYTHON'
+import sys
+from pathlib import Path
+
+tools, data, release = map(Path, sys.argv[1:])
+sys.path.insert(0, str(tools))
+from store import Store
+
+Store(data, shared=release / "data", deploy=release / "bin/nova-deploy").upgrade(data / "nova-data")
+PYTHON
+
 link="$runtime/.nova-data-link"
 ln -sfn -- "$release/data" "$link"
 mv -fT -- "$link" "$data_dir/nova-data"
@@ -131,16 +143,6 @@ put "$root/settings/novaplugin.py" "$tools/novaplugin.py" 644
 put "$root/settings/nova-settings" "$tools/nova-settings" 755
 ln -sfn -- "$release/bin/nova-deploy" "$runtime/.nova-deploy-link"
 mv -fT -- "$runtime/.nova-deploy-link" "$tools/nova-deploy"
-python3 -IB - "$tools" "$data_dir" <<'PYTHON'
-import sys
-from pathlib import Path
-
-tools, data = map(Path, sys.argv[1:])
-sys.path.insert(0, str(tools))
-from store import Store
-
-Store(data).upgrade()
-PYTHON
 desktop=$(mktemp -- "$applications/.nova-settings.XXXXXX")
 python3 - "$root/data/org.novaime.Settings.desktop" "$tools/nova-settings" "$desktop" <<'PYTHON'
 import sys

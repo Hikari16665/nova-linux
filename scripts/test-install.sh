@@ -17,6 +17,22 @@ for tree in "$temp/source" "$temp/relocated"; do
     cp -a --reflink=auto -- "$root/.build/stage" "$root/.build/nova-data" "$tree/.build/"
 done
 
+python3 - "$temp/source/.build/nova-data/plugins/wubi86" <<'PYTHON'
+import hashlib
+import sys
+from pathlib import Path
+
+plugin = Path(sys.argv[1])
+plugin.mkdir()
+word_table = "".join(f"aa\t{chr(0x4e00 + n)}\n" for n in range(100)).encode()
+(plugin / "table.tsv").write_bytes(word_table)
+(plugin / "manifest.yaml").write_text(
+    "id: wubi86\ntype: table\nname: 极点五笔 86\nversion: 1.0.0\n"
+    "author: Nova\nlicense: CC0-1.0\nfiles:\n"
+    f"  table.tsv: {hashlib.sha256(word_table).hexdigest()}\n", encoding="utf-8")
+PYTHON
+cp -R "$temp/source/.build/nova-data/plugins/wubi86" "$temp/relocated/.build/nova-data/plugins/"
+
 mkdir -p "$FCITX_DATA_HOME/nova" "$FCITX_DATA_HOME/rime" "$FCITX_DATA_HOME/addon"
 printf 'Nova user data\n' > "$FCITX_DATA_HOME/nova/custom_phrase.txt"
 printf 'Rime user data\n' > "$FCITX_DATA_HOME/rime/default.custom.yaml"
@@ -59,6 +75,9 @@ if [[ "$mode" == --nova-panel ]]; then
 fi
 
 printf 'Upgrade fixture\n' > "$temp/relocated/.build/nova-data/nova-install-test.txt"
+retired="$temp/relocated/.build/nova-data/plugins/wubi86"
+rm -- "$retired/manifest.yaml" "$retired/table.tsv"
+rmdir -- "$retired"
 "$temp/relocated/package/install.sh" "$mode"
 upgraded=$(readlink -- "$FCITX_DATA_HOME/nova-data")
 test "$upgraded" != "$original"
@@ -76,3 +95,82 @@ fi
 cmp -s <(printf 'Nova user data\n') "$FCITX_DATA_HOME/nova/custom_phrase.txt"
 cmp -s <(printf 'Rime user data\n') "$FCITX_DATA_HOME/rime/default.custom.yaml"
 printf 'Install, relocation, upgrade and Nova/Rime user data checks passed (%s).\n' "$mode"
+
+# The old settings record an imported aux.tsv plugin and a compiled dictionary.
+user="$FCITX_DATA_HOME/nova"
+legacy_build="$user/aux-builds/legacy"
+legacy="$user/plugins/aux-local"
+printf '\357\273\277你\twq\r\n' > "$temp/aux.tsv"
+manifest="$temp/manifest.yaml"
+cat > "$manifest" <<EOF
+id: aux-local
+type: aux
+name: Local auxiliary codes
+version: 1.0.0
+author: Nova
+license: CC0-1.0
+files:
+  aux.tsv: $(sha256sum < "$temp/aux.tsv" | cut -d' ' -f1)
+EOF
+fingerprint=$(sha256sum < "$manifest" | cut -d' ' -f1)
+legacy="$legacy/$fingerprint"
+mkdir -p "$legacy" "$legacy_build"
+install -m 644 "$manifest" "$legacy/manifest.yaml"
+printf 'Previous dictionary\n' > "$legacy_build/nova_wx.table.bin"
+python3 - "$user/settings.json" "$fingerprint" "$legacy_build" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+path, fingerprint, build = sys.argv[1:]
+Path(path).write_text(json.dumps({
+    "layout": "wubi86", "aux": "aux-local", "aux_build": build,
+    "imported": {"aux-local": fingerprint}, "enabled": {"aux-local": True, "wubi86": True},
+    "options": {"sp_abbrev": True, "last_alts": True, "quanpin_partial": True, "english": False},
+    "overview": "off",
+}), encoding="utf-8")
+PYTHON
+
+cp "$user/settings.json" "$temp/legacy-settings.json"
+cp "$FCITX_DATA_HOME/addon/nova.conf" "$temp/legacy-addon.conf"
+previous_deploy=$(readlink -- "$FCITX_DATA_HOME/nova-tools/nova-deploy")
+printf '你\txx\n' > "$legacy/aux.tsv"
+if "$temp/relocated/package/install.sh" "$mode" > "$temp/bad-aux.log" 2>&1; then
+    printf 'The installer accepted auxiliary codes with a mismatched SHA-256.\n' >&2
+    exit 1
+fi
+grep -Fq 'SHA-256' "$temp/bad-aux.log"
+test "$(readlink -- "$FCITX_DATA_HOME/nova-data")" = "$standard"
+test "$(readlink -- "$FCITX_DATA_HOME/nova-tools/nova-deploy")" = "$previous_deploy"
+cmp "$temp/legacy-addon.conf" "$FCITX_DATA_HOME/addon/nova.conf"
+cmp "$temp/legacy-settings.json" "$user/settings.json"
+
+install -m 644 "$temp/aux.tsv" "$legacy/aux.tsv"
+"$temp/relocated/package/install.sh" "$mode"
+test "$(readlink -- "$FCITX_DATA_HOME/nova-data")" = "$upgraded"
+test ! -e "$upgraded/plugins/wubi86"
+python3 - "$user" "$fingerprint" "$legacy_build" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+user, fingerprint, legacy_build = sys.argv[1:]
+user = Path(user)
+settings = json.loads((user / "settings.json").read_text(encoding="utf-8"))
+base = user / "plugins/aux-local"
+assert settings["aux"] == "aux-local" and settings["enabled"]["aux-local"]
+assert settings["imported"]["aux-local"] != fingerprint
+assert settings["options"] == {"english": False} and "overview" not in settings
+migrated = base / settings["imported"]["aux-local"] / "codes.tsv"
+assert migrated.read_bytes() == (base / fingerprint / "aux.tsv").read_bytes()
+wubi = user / "plugins/wubi86" / settings["imported"]["wubi86"]
+assert settings["layout"] == "wubi86" and settings["properties"]["nova_layout_dir"] == str(wubi) + "/"
+assert "\nname: 五笔 86\n" in (wubi / "manifest.yaml").read_text(encoding="utf-8")
+assert settings["aux_build"] != legacy_build
+assert (Path(settings["aux_build"]) / "nova_wx.table.bin").stat().st_size > 0
+assert (Path(legacy_build) / "nova_wx.table.bin").read_text() == "Previous dictionary\n"
+PYTHON
+cp "$user/settings.json" "$temp/migrated-settings.json"
+"$temp/relocated/package/install.sh" "$mode"
+cmp "$temp/migrated-settings.json" "$user/settings.json"
+printf 'Legacy auxiliary codes and the selected Wubi layout survived the upgrade. A failed migration preserved the previous install.\n'
