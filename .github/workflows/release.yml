@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Official Nova tag, for example v1.0.6
+        description: Linux release tag, based on the official Nova version
         required: true
+        default: v1.0.5.5-rc.1
         type: string
       mirror_existing:
         description: Mirror an already published Linux Release without issuing a new release
@@ -39,20 +40,30 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ||
-                ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            printf 'Run from the default branch with an official Nova tag.\n' >&2
+                ! "$RELEASE_VERSION" =~ ^v[0-9]+(\.[0-9]+){2,3}(-rc\.[1-9][0-9]*)?$ ]]; then
+            printf 'Run from the default branch with a valid Linux release tag.\n' >&2
             exit 1
           fi
 
-          jq -e --arg version "$RELEASE_VERSION" '.macos.tag == $version and
-            (.macos.commit | test("^[0-9a-f]{40}$"))' upstream.json >/dev/null
-          gh api "repos/nova-ime/nova-macos/releases/tags/$RELEASE_VERSION" |
-            jq -e --arg version "$RELEASE_VERSION" '.tag_name == $version and
+          upstream_tag=${RELEASE_VERSION%%-rc.*}
+          jq -e --arg version "$upstream_tag" '.macos.tag == $version and
+            (.macos.commit | test("^[0-9a-f]{40}$")) and
+            ((.macos.source_commit // .macos.commit) | test("^[0-9a-f]{40}$"))' upstream.json >/dev/null
+          gh api "repos/nova-ime/nova-macos/releases/tags/$upstream_tag" |
+            jq -e --arg version "$upstream_tag" '.tag_name == $version and
               .draft == false and .prerelease == false and .published_at != null' >/dev/null
-          official=$(gh api "repos/nova-ime/nova-macos/commits/$RELEASE_VERSION" --jq .sha)
+          official=$(gh api "repos/nova-ime/nova-macos/commits/$upstream_tag" --jq .sha)
           test "$official" = "$(jq -r '.macos.commit' upstream.json)"
-          test "v$(sed -nE 's/^project\(nova-linux VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)" = "$RELEASE_VERSION"
-          test "v$(sed -n 's/^Version=//p' data/nova-addon.conf.in)" = "$RELEASE_VERSION"
+          source=$(jq -r '.macos.source_commit // .macos.commit' upstream.json)
+          if [[ "$source" != "$official" ]]; then
+            if [[ "$RELEASE_VERSION" == "$upstream_tag" ]]; then
+              printf 'A stable release requires the exact official Nova source.\n' >&2
+              exit 1
+            fi
+            gh api "repos/nova-ime/nova-macos/compare/$official...$source" --jq .status | grep -Fxq ahead
+          fi
+          test "v$(sed -nE 's/^project\(nova-linux VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)" = "$upstream_tag"
+          test "v$(sed -n 's/^Version=//p' data/nova-addon.conf.in)" = "$upstream_tag"
 
   build:
     needs: validate
@@ -140,7 +151,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ||
-                ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+                ! "$RELEASE_VERSION" =~ ^v[0-9]+(\.[0-9]+){2,3}(-rc\.[1-9][0-9]*)?$ ]]; then
             printf 'Run from the default branch with a valid release tag.\n' >&2
             exit 1
           fi
@@ -210,6 +221,10 @@ jobs:
 
           下载压缩包及 `SHA256SUMS`，校验后解压。按包内 README 安装依赖，以普通用户运行 `./install.sh`，再重载 Fcitx 5。
           NOTES
+            upstream_tag=$(jq -r '.macos.tag' ../upstream.json)
+            source=$(jq -r '.macos.source_commit // .macos.commit' ../upstream.json)
+            printf '\n上游正式基线为 %s。共享代码取自 [Nova macOS %s](https://github.com/nova-ime/nova-macos/tree/%s)。\n' \
+              "$upstream_tag" "${source:0:7}" "$source" >> notes.md
           fi
 
           sed -i '/^<!-- nova-arch-cn -->$/,/^<!-- \/nova-arch-cn -->$/d' notes.md
@@ -219,9 +234,13 @@ jobs:
           if [[ "$existing" == true ]]; then
             gh release edit "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" --notes-file notes.md
           else
+            channel=()
+            if [[ "$RELEASE_VERSION" == *-rc.* ]]; then
+              channel+=(--prerelease)
+            fi
             gh release create "$RELEASE_VERSION" "$archive" SHA256SUMS \
               -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Nova 星语 $RELEASE_VERSION · Arch Linux" --notes-file notes.md
+              --title "Nova 星语 $RELEASE_VERSION · Arch Linux" --notes-file notes.md "${channel[@]}"
           fi
 
       - name: Register the verified downloads in ports.json

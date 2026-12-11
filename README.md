@@ -15,6 +15,42 @@ Arch 移植基于 Fcitx 5，使用 Nova 彩色候选窗，CPU 需支持 AVX2。�
 
 Ubuntu 和 Debian 的最小实现使用 Fcitx 5 普通候选窗，CI 验证构建、安装升级和 IBus 输入。
 
+## Arch Linux 安装
+
+按 [安装包说明](package/README.md) 安装 Arch 系统依赖后，任选一种方式，以普通用户安装 `v1.0.5.5-rc.1`。
+
+### GitHub Release
+
+```bash
+(
+  set -e
+  version=v1.0.5.5-rc.1
+  package="nova-linux-$version-arch-x86_64"
+  url="https://github.com/Hikari16665/nova-linux/releases/download/$version"
+  work=$(mktemp -d)
+  trap 'rm -r -- "$work"' EXIT
+  cd -- "$work"
+  curl -fSLO "$url/$package.tar.gz"
+  curl -fSLO "$url/SHA256SUMS"
+  sha256sum --check --ignore-missing SHA256SUMS
+  tar -xzf "$package.tar.gz"
+  bash "$package/install.sh"
+)
+```
+
+### 中国大陆镜像
+
+```bash
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -r -- "$work"' EXIT
+  curl -fSL https://artipub.oss-cn-beijing.aliyuncs.com/nova-linux/releases/v1.0.5.5-rc.1/install-arch-cn.sh \
+    -o "$work/install-arch-cn.sh"
+  bash "$work/install-arch-cn.sh"
+)
+```
+
 ## 使用
 
 在 Fcitx 5 的「输入法」列表中添加「Nova 星语（全拼）」和「Nova 星语（自然码）」。KDE 的「虚拟键盘」选择 Fcitx 5。
