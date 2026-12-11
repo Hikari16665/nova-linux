@@ -238,6 +238,7 @@ class Settings(Gtk.Application):
         actions = box()
         actions.append(button("导入插件文件…", lambda: self.choose_import(False)))
         actions.append(button("导入文件夹…", lambda: self.choose_import(True)))
+        actions.append(Gtk.LinkButton.new_with_label("https://github.com/nova-ime/nova-plugins", "插件市场"))
         panel.append(actions)
         active = {self.config.get("layout"), self.config.get("aux"),
                   self.config.get("theme", "").removeprefix("plugin:")}
@@ -251,6 +252,11 @@ class Settings(Gtk.Application):
             description.append(label(" · ".join(item for item in metadata if item), "dim-label"))
             if plugin.manifest.get("description"):
                 description.append(label(plugin.manifest["description"]))
+            if plugin.type == "punct" and "lead" in plugin.manifest.get("settings", {}):
+                self.choose(description, "前导键", {"o": "o", "slash": "/"},
+                            self.store.punctuation_lead(plugin),
+                            lambda value, p=plugin: self.task(
+                                lambda: self.store.set_punctuation_lead(p, value)))
             row.append(description)
             switch = Gtk.Switch(active=self.store.enabled(self.config, plugin), valign=Gtk.Align.CENTER)
             switch.update_property([Gtk.AccessibleProperty.LABEL], [plugin.manifest["name"]])

@@ -217,6 +217,29 @@ class Store:
             atomic_text(self.user / "theme.yaml", text)
             config["theme"] = "custom"
 
+    def punctuation_lead(self, plugin):
+        path = self.user / "plugin_settings" / f"{plugin.id}.tsv"
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                key, _, value = line.partition("\t")
+                if key == "lead":
+                    return value
+        except FileNotFoundError:
+            pass
+        return plugin.manifest.get("settings", {}).get("lead", {}).get("default", "o")
+
+    def set_punctuation_lead(self, plugin, value):
+        if plugin.type != "punct" or value not in {"o", "slash"}:
+            raise ValueError("无效的符号前导键。")
+        with self.edit():
+            directory = self.user / "plugin_settings"
+            directory.mkdir(exist_ok=True)
+            path = directory / f"{plugin.id}.tsv"
+            fields = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+            fields = [line for line in fields if not line.startswith("lead\t")]
+            fields.append(f"lead\t{value}")
+            atomic_text(path, "\n".join(fields) + "\n")
+
     def aux_statistics(self):
         occurrence, frequency = Counter(), Counter()
         with gzip.open(self.shared / "aux-base.tsv.gz", "rt", encoding="utf-8") as entries:
