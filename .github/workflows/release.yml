@@ -7,12 +7,16 @@ on:
         description: Official Nova tag, for example v1.0.6
         required: true
         type: string
+      mirror_existing:
+        description: Mirror an already published Linux Release without issuing a new release
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
-  group: nova-publish-${{ inputs.version }}
+  group: nova-publish-${{ github.repository }}
   cancel-in-progress: false
 
 defaults:
@@ -21,6 +25,7 @@ defaults:
 
 jobs:
   validate:
+    if: ${{ !inputs.mirror_existing }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,41 +128,118 @@ jobs:
 
   publish:
     needs: verify-package
+    if: ${{ !cancelled() && (inputs.mirror_existing || needs.verify-package.result == 'success') }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
+      - name: Require the repository default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ||
+                ! "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+            printf 'Run from the default branch with a valid release tag.\n' >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Download the validated package
+        if: ${{ !inputs.mirror_existing }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nova-asset-arch
           path: release
 
-      - name: Publish the Arch Linux port
+      - name: Download and verify the existing Release package
+        if: ${{ inputs.mirror_existing }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          archive="nova-linux-$RELEASE_VERSION-arch-x86_64.tar.gz"
+          gh release view "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" --json isDraft,publishedAt \
+            --jq 'if .isDraft or .publishedAt == null then error("Release is not published") else .publishedAt end'
+          gh release download "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" \
+            --pattern "$archive" --pattern SHA256SUMS --dir release
+          expected=$(awk -v name="$archive" '$2 == name { print $1 }' release/SHA256SUMS)
+          test "$expected" = "$(sha256sum "release/$archive" | cut -d' ' -f1)"
+
+      - name: Upload and verify the public China mirror
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          NOVA_OSS_BUCKET: ${{ vars.NOVA_OSS_BUCKET }}
+          NOVA_OSS_ENDPOINT: ${{ vars.NOVA_OSS_ENDPOINT }}
+          NOVA_OSS_REGION: ${{ vars.NOVA_OSS_REGION }}
+          NOVA_MIRROR_BASE_URL: ${{ vars.NOVA_MIRROR_BASE_URL }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.NOVA_OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.NOVA_OSS_ACCESS_KEY_SECRET }}
+        run: scripts/publish-arch-mirror.sh "$RELEASE_VERSION" release
+
+      - name: Publish or update the Release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          MIRROR_EXISTING: ${{ inputs.mirror_existing }}
+          NOVA_MIRROR_BASE_URL: ${{ vars.NOVA_MIRROR_BASE_URL }}
         working-directory: release
         run: |
           archive="nova-linux-$RELEASE_VERSION-arch-x86_64.tar.gz"
           test -s "$archive"
-          sha256sum -- "$archive" > SHA256SUMS
-
-          if ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_VERSION" --jq '.object.sha' 2>/dev/null) &&
-             [[ "$ref" != "$GITHUB_SHA" ]]; then
-            printf 'Tag %s already points to a different object.\n' "$RELEASE_VERSION" >&2
-            exit 1
-          fi
-          if gh release view "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            printf 'A release already exists for %s.\n' "$RELEASE_VERSION" >&2
-            exit 1
-          fi
-
-          cat > notes.md <<'NOTES'
+          mirror="${NOVA_MIRROR_BASE_URL%/}/releases/$RELEASE_VERSION"
+          existing=false
+          if gh release view "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" --json body --jq '.body' > notes.md; then
+            existing=true
+            if [[ "$MIRROR_EXISTING" != true ]]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_VERSION" --jq .sha)" = "$GITHUB_SHA"
+              gh release download "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" \
+                --pattern SHA256SUMS --output published-checksums
+              cmp OSS-SHA256SUMS published-checksums
+            fi
+          else
+            test "$MIRROR_EXISTING" != true
+            if ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_VERSION" --jq '.object.sha' 2>/dev/null); then
+              test "$ref" = "$GITHUB_SHA"
+            fi
+            cp OSS-SHA256SUMS SHA256SUMS
+            cat > notes.md <<'NOTES'
           Nova 星语 Arch Linux 移植版，适用于支持 AVX2 的 x86_64 CPU。包内含安装脚本、本地模型和词库。
 
           下载压缩包及 `SHA256SUMS`，校验后解压。按包内 README 安装依赖，以普通用户运行 `./install.sh`，再重载 Fcitx 5。
           NOTES
-          gh release create "$RELEASE_VERSION" "$archive" SHA256SUMS \
-            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Nova 星语 $RELEASE_VERSION · Arch Linux" --notes-file notes.md
+          fi
+
+          sed -i '/^<!-- nova-arch-cn -->$/,/^<!-- \/nova-arch-cn -->$/d' notes.md
+          printf '\n<!-- nova-arch-cn -->\n## Arch Linux 中国大陆镜像\n\n[独立安装脚本](%s/install-arch-cn.sh) · [安装包](%s/%s) · [SHA256SUMS](%s/SHA256SUMS)\n\n下载脚本后，以普通用户运行 \x60bash install-arch-cn.sh\x60。脚本从镜像下载并校验安装包。\n<!-- /nova-arch-cn -->\n' \
+            "$mirror" "$mirror" "$archive" "$mirror" >> notes.md
+
+          if [[ "$existing" == true ]]; then
+            gh release edit "$RELEASE_VERSION" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "$RELEASE_VERSION" "$archive" SHA256SUMS \
+              -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Nova 星语 $RELEASE_VERSION · Arch Linux" --notes-file notes.md
+          fi
+
+      - name: Register the verified downloads in ports.json
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          NOVA_MIRROR_BASE_URL: ${{ vars.NOVA_MIRROR_BASE_URL }}
+        run: |
+          archive="nova-linux-$RELEASE_VERSION-arch-x86_64.tar.gz"
+          checksum=$(cut -d' ' -f1 release/OSS-SHA256SUMS)
+          git fetch origin "$DEFAULT_BRANCH"
+          git switch --detach FETCH_HEAD
+          python3 scripts/ports.py register-arch "release/$archive" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_VERSION/$archive" "$checksum"
+          python3 scripts/ports.py register-arch "release/$archive" \
+            "${NOVA_MIRROR_BASE_URL%/}/releases/$RELEASE_VERSION/$archive" "$checksum" --port arch-mirror
+          if ! git diff --quiet -- ports.json; then
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+              commit -m "Register Arch downloads for $RELEASE_VERSION" -- ports.json
+            git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
+          fi

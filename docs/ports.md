@@ -10,5 +10,13 @@
 
 1. 从星语正式 tag 同步共享源码，更新 `upstream.json` 和 Nova 版本号。`upstream.json` 也记录用于同步校验器和测试插件的市场提交。
 2. 在 GitHub Actions 手动运行 **Publish Arch Linux port** 并填写官方 tag。流程核对正式发布、源码提交和市场校验器，使用 Arch x86_64 构建。在独立容器以普通用户重验安装、输入、设置和市场插件后，发布安装包和 `SHA256SUMS`。
-3. 从公开 Release 下载压缩包，比对校验文件，再运行 `python3 scripts/ports.py register-arch ARCHIVE DOWNLOAD_URL SHA256`。提交更新后的 `ports.json`。
+3. 发布流程把已验收的安装包、`SHA256SUMS` 和独立安装脚本上传到阿里云 OSS。验证公开下载后，在 Release 说明加入镜像链接，并更新 `ports.json` 中的 `arch` 和 `arch-mirror`。
 4. 检查仓库默认分支上的索引和官网链接。
+
+## 中国大陆镜像
+
+Release 中的 `install-arch-cn.sh` 自带版本及 HTTPS 镜像地址。从镜像下载脚本后运行 `bash install-arch-cn.sh`。它从同一个 OSS 目录取得安装包和校验文件，校验通过后运行包内安装器。
+
+在 GitHub Actions 中配置 `NOVA_OSS_BUCKET`、`NOVA_OSS_REGION`、`NOVA_OSS_ENDPOINT` 和 `NOVA_MIRROR_BASE_URL` 四个变量。公开镜像地址以 `/nova-linux` 结尾。上传凭据使用 `NOVA_OSS_ACCESS_KEY_ID` 和 `NOVA_OSS_ACCESS_KEY_SECRET` 两个 Actions Secrets。镜像文件位于 bucket 的 `nova-linux/releases/` 下，仅这些需要公开的对象设为公共读取。
+
+镜像已有的 Linux Release 时，在默认分支运行 **Publish Arch Linux port**，填写该 Release 的 tag 并选中 `mirror_existing`。流程会校验现有下载、上传镜像并更新说明和索引。

@@ -7,10 +7,13 @@
 | 发行版 | 维护者 | 状态 |
 | --- | --- | --- |
 | Arch Linux · x86_64 | [Hikari16665](https://github.com/Hikari16665) | 准备中 |
-| Ubuntu | 待认领 | 待认领 |
-| Debian | 待认领 | 待认领 |
+| Arch Linux (CN Mirror) · x86_64 | [Hikari16665](https://github.com/Hikari16665) | 下载见 [ports.json](ports.json) 和对应的 Release |
+| Ubuntu 26.04 · x86_64 | 待认领 | 最小实现，待认领 |
+| Debian 13 · x86_64 | 待认领 | 最小实现，待认领 |
 
 Arch 移植基于 Fcitx 5，使用 Nova 彩色候选窗，CPU 需支持 AVX2。安装和源码构建参见 [Arch 说明](INSTALL.md)。新增移植和更新安装包参见 [目录登记方式](docs/ports.md)。
+
+Ubuntu 和 Debian 的最小实现使用 Fcitx 5 普通候选窗，CI 验证构建、安装升级和 IBus 输入。
 
 ## 使用
 

@@ -10,8 +10,8 @@ import re
 from urllib.parse import urlsplit
 
 INDEX = Path(__file__).resolve().parents[1] / "ports.json"
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-ARCHIVE = re.compile(r"nova-linux-v([0-9]+\.[0-9]+\.[0-9]+)-arch-x86_64\.tar\.gz")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[1-9][0-9]*)?")
+ARCHIVE = re.compile(rf"nova-linux-v({VERSION.pattern})-arch-x86_64\.tar\.gz")
 
 
 def check(index):
@@ -45,14 +45,14 @@ def check(index):
             package_keys.add(package_key)
 
 
-def register(index, archive, download_url, checksum):
+def register(index, archive, download_url, checksum, port_id):
     match = ARCHIVE.fullmatch(archive.name)
     if not match or urlsplit(download_url).path.rsplit("/", 1)[-1] != archive.name:
         raise ValueError("Expected an Arch x86_64 release archive and its matching download URL")
     with archive.open("rb") as stream:
         if not hmac.compare_digest(hashlib.file_digest(stream, "sha256").hexdigest(), checksum):
             raise ValueError("Downloaded archive does not match its published SHA-256")
-    port = next(item for item in index["ports"] if item["id"] == "arch")
+    port = next(item for item in index["ports"] if item["id"] == port_id)
     record = {"nova_version": match[1], "architecture": "x86_64",
               "download_url": download_url, "sha256": checksum}
     for package in port["packages"]:
@@ -74,12 +74,13 @@ def main():
     command.add_argument("archive", type=Path)
     command.add_argument("download_url")
     command.add_argument("sha256")
+    command.add_argument("--port", choices=("arch", "arch-mirror"), default="arch")
     args = parser.parse_args()
     try:
         index = json.loads(INDEX.read_text(encoding="utf-8"))
         check(index)
         if args.command == "register-arch":
-            register(index, args.archive, args.download_url, args.sha256)
+            register(index, args.archive, args.download_url, args.sha256, args.port)
     except (KeyError, OSError, ValueError) as error:
         parser.error(str(error))
 
