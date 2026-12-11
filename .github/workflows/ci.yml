@@ -72,12 +72,13 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           scripts/build.sh "$BUILD_MODE"
 
-      - name: Check Rime integration and run Fcitx smoke tests
+      - name: Check Rime, Fcitx and marketplace integration
         run: |
           test "$(git -C .deps/librime rev-parse HEAD)" = "$(git rev-parse --verify :librime)"
           make -C nova-ui rime-syntax RIME_INC="$PWD/.deps/librime/src"
-          NOVA_TEST_SETTINGS=1 scripts/test.sh
-          python3 tests/ibus-smoke.py --with-rime
+          market=$(scripts/prepare-test-market.sh)
+          NOVA_TEST_SETTINGS=1 NOVA_TEST_MARKET="$market" scripts/test.sh
+          python3 -B tests/ibus-smoke.py --with-rime --market-dir "$market"
 
       - name: Verify install and upgrade
         run: scripts/test-install.sh "$BUILD_MODE"

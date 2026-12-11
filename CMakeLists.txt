@@ -52,6 +52,9 @@ if(BUILD_TESTING)
     add_executable(nova-smoke tests/fcitx-smoke.cpp)
     target_include_directories(nova-smoke PRIVATE sources)
     target_link_libraries(nova-smoke PRIVATE Fcitx5::Core nova-layout)
+
+    add_executable(nova-model-lifecycle tests/nova-model-lifecycle.cpp)
+    target_link_libraries(nova-model-lifecycle PRIVATE nova-rime)
 endif()
 
 install(TARGETS nova LIBRARY DESTINATION lib)

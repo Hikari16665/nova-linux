@@ -269,6 +269,7 @@ void run(Instance &instance) {
         require(second.commits == std::vector<std::string>{"你好，你好"},
                 "The punctuation plugin did not commit the prefix with the current clause");
         std::filesystem::remove(settings);
+        std::filesystem::remove(data / "nova/plugin_settings/symbols.tsv");
         std::cout << "Market Wubi, date, slash-prefixed symbol and pending punctuation checks passed.\n";
     }
 

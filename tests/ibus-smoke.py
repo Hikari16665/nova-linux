@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from datetime import date
 import os
 from pathlib import Path
 import subprocess
@@ -59,15 +60,32 @@ def send_keys(context, keys):
 
 
 def verify_market(store, market, context, commits, preedits):
-    for name in ("symbols", "sp-tail-initial", "idle-reveal"):
+    for name in ("symbols", "datetime", "emoji", "pending-punctuation", "sp-tail-initial", "idle-reveal"):
         store.import_plugin(market / name)
     plugins = store.plugins(store.read())
     store.set_plugin_setting(plugins["symbols"], "lead", "slash")
+
+    def expect_commit(keys, expected):
+        commits.clear()
+        send_keys(context, keys)
+        sequence = "".join(char for char, _ in keys).strip()
+        wait_for(lambda: bool(commits), f"The imported plugin did not commit {sequence}")
+        if commits != [expected]:
+            raise RuntimeError(f"Imported {sequence}: expected {expected!r}, commits={commits!r}")
+
+    expect_commit((("/", 53), ("f", 33), ("h", 35), (" ", 57)), "©")
+    expect_commit((("o", 24), ("r", 19), ("q", 16), (" ", 57)), date.today().isoformat())
+    expect_commit((("o", 24), ("b", 48), ("q", 16), (" ", 57)), "😂")
+
     commits.clear()
-    send_keys(context, (("/", 53), ("f", 33), ("h", 35), (" ", 57)))
-    wait_for(lambda: bool(commits), "The imported symbol plugin did not commit")
-    if commits != ["©"]:
-        raise RuntimeError(f"Imported /fh: commits={commits!r}")
+    preedits.clear()
+    send_keys(context, (*NIHAO_KEYS[:-1], (",", 51)))
+    wait_for(lambda: "你好，" in preedits, "The punctuation plugin did not queue the previous clause")
+    if commits:
+        raise RuntimeError(f"Queued punctuation reached the application: {commits!r}")
+    expect_commit(NIHAO_KEYS, "你好，你好")
+    expect_commit(((".", 52),), "。")
+    expect_commit((("x", 45), ("i", 23), ("e", 18), ("x", 45), ("i", 23), ("e", 18), (" ", 57)), "谢谢")
 
     with store.edit() as config:
         config["layout"] = "zrm"
@@ -79,18 +97,11 @@ def verify_market(store, market, context, commits, preedits):
     if "呢" in preedits:
         raise RuntimeError("The market hook ignored the configured idle delay")
     wait_for(lambda: "呢" in preedits, "The idle timer did not refresh the market hook candidate", seconds=4)
-    send_keys(context, ((" ", 57),))
-    wait_for(lambda: bool(commits), "The market hook candidate did not commit")
-    if commits != ["呢"]:
-        raise RuntimeError(f"Imported single-key candidate: commits={commits!r}")
+    expect_commit(((" ", 57),), "呢")
 
     store.change_plugin("sp-tail-initial", False)
-    commits.clear()
-    send_keys(context, (("n", 49), (" ", 57)))
-    wait_for(lambda: bool(commits), "Typing after disabling a market hook did not commit")
-    if commits != ["n"]:
-        raise RuntimeError(f"Disabled single-key hook: commits={commits!r}")
-    print("nova: imported symbol settings, idle market hook and live disabling passed")
+    expect_commit((("n", 49), (" ", 57)), "n")
+    print("nova: market symbols, date, emoji, pending punctuation, idle hooks and live disabling passed")
 
 
 def verify_input(bus, with_rime, aux=None, store=None, market=None):

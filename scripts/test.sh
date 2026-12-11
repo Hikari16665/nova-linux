@@ -14,6 +14,7 @@ export FCITX_DATA_HOME="$temp/data" FCITX_CONFIG_HOME="$temp/config" XDG_DATA_HO
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
 "$root/scripts/install.sh" --standard-panel
 "$root/.build/engine/nova-smoke"
+timeout 30s "$root/.build/engine/nova-model-lifecycle" "$temp/data/nova-data" "$temp/reranker"
 
 if [[ "${NOVA_TEST_SETTINGS:-0}" == 1 ]]; then
     dbus-run-session -- xvfb-run -a -n 77 env GDK_BACKEND=x11 GIO_USE_VFS=local GTK_A11Y=none GTK_USE_PORTAL=0 \

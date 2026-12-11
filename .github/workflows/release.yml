@@ -88,7 +88,8 @@ jobs:
           test "$(cat "release/$package/VERSION")" = "$RELEASE_VERSION"
           (cd "release/$package/.build/nova-data/nova_lm" &&
             sha256sum -c "../../../licenses/nova-model-SHA256SUMS")
-          python3 tests/ibus-smoke.py --with-rime --installer "release/$package/install.sh"
+          market=$(scripts/prepare-test-market.sh)
+          python3 -B tests/ibus-smoke.py --with-rime --market-dir "$market" --installer "release/$package/install.sh"
 
           # Exercise the derivative path inside the disposable container.
           cp --dereference /etc/os-release release/original-os-release
