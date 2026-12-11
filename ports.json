@@ -4,18 +4,36 @@
     {
       "id": "arch",
       "name": "Arch Linux",
-      "architectures": ["x86_64"],
+      "architectures": [
+        "x86_64"
+      ],
       "maintainer": "Hikari16665",
-      "status": "pending",
-      "packages": []
+      "status": "available",
+      "packages": [
+        {
+          "nova_version": "0.2.0-rc.1",
+          "architecture": "x86_64",
+          "download_url": "https://github.com/Hikari16665/nova-linux/releases/download/v0.2.0-rc.1/nova-linux-v0.2.0-rc.1-arch-x86_64.tar.gz",
+          "sha256": "04bf4039c45a02a56fb0458500fccf558b478ff2ae4af85f315ee78bac39977a"
+        }
+      ]
     },
     {
       "id": "arch-mirror",
       "name": "Arch Linux (CN Mirror)",
-      "architectures": ["x86_64"],
+      "architectures": [
+        "x86_64"
+      ],
       "maintainer": "Hikari16665",
-      "status": "pending",
-      "packages": []
+      "status": "available",
+      "packages": [
+        {
+          "nova_version": "0.2.0-rc.1",
+          "architecture": "x86_64",
+          "download_url": "https://artipub.oss-cn-beijing.aliyuncs.com/nova-linux/releases/v0.2.0-rc.1/nova-linux-v0.2.0-rc.1-arch-x86_64.tar.gz",
+          "sha256": "04bf4039c45a02a56fb0458500fccf558b478ff2ae4af85f315ee78bac39977a"
+        }
+      ]
     },
     {
       "id": "ubuntu",
