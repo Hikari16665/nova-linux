@@ -6,7 +6,7 @@
 
 | 发行版 | 维护者 | 状态 |
 | --- | --- | --- |
-| Arch Linux · x86_64 | [Hikari16665](https://github.com/Hikari16665) | [GitHub Releases](https://github.com/Hikari16665/nova-linux/releases) |
+| Arch Linux · x86_64 | [Hikari16665](https://github.com/Hikari16665) | [GitHub Releases](https://github.com/nova-ime/nova-linux/releases) |
 | Arch Linux (CN Mirror) · x86_64 | [Hikari16665](https://github.com/Hikari16665) | 下载见 [ports.json](ports.json) 和对应的 Release |
 | Ubuntu 26.04 · x86_64 | 待认领 | 最小实现，待认领 |
 | Debian 13 · x86_64 | 待认领 | 最小实现，待认领 |
@@ -17,16 +17,16 @@ Ubuntu 和 Debian 的最小实现使用 Fcitx 5 普通候选窗，CI 验证构�
 
 ## Arch Linux 安装
 
-按 [安装包说明](package/README.md) 安装 Arch 系统依赖后，任选一种方式，以普通用户安装 `v1.0.5.5-rc.1`。
+按 [安装包说明](package/README.md) 安装 Arch 系统依赖后，任选一种方式，以普通用户安装 `v1.0.6`。
 
 ### GitHub Release
 
 ```bash
 (
   set -e
-  version=v1.0.5.5-rc.1
+  version=v1.0.6
   package="nova-linux-$version-arch-x86_64"
-  url="https://github.com/Hikari16665/nova-linux/releases/download/$version"
+  url="https://github.com/nova-ime/nova-linux/releases/download/$version"
   work=$(mktemp -d)
   trap 'rm -r -- "$work"' EXIT
   cd -- "$work"
@@ -45,7 +45,7 @@ Ubuntu 和 Debian 的最小实现使用 Fcitx 5 普通候选窗，CI 验证构�
   set -e
   work=$(mktemp -d)
   trap 'rm -r -- "$work"' EXIT
-  curl -fSL https://artipub.oss-cn-beijing.aliyuncs.com/nova-linux/releases/v1.0.5.5-rc.1/install-arch-cn.sh \
+  curl -fSL https://artipub.oss-cn-beijing.aliyuncs.com/nova-linux/releases/v1.0.6/install-arch-cn.sh \
     -o "$work/install-arch-cn.sh"
   bash "$work/install-arch-cn.sh"
 )

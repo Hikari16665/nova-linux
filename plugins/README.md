@@ -1,6 +1,6 @@
 # Nova 插件
 
-随包分发的双拼、形码、键位和拼写规则来自 [Nova macOS](https://github.com/nova-ime/nova-macos/tree/189a5dba2676e959496fc9e4c7659256d2ff5049/plugins)。另有的辅助码表来自 [Nova 插件仓库](https://github.com/nova-ime/nova-plugins/tree/7287823eb4582c388a5303e2c0b2f47e19514775/plugins)。各插件的作者、数据来源、许可及文件校验值见各自的 `manifest.yaml`。
+随包分发的双拼和辅助码插件来自 [Nova macOS v1.0.6](https://github.com/nova-ime/nova-macos/tree/v1.0.6/plugins)。各插件的作者、数据来源和许可见各自的 `manifest.yaml`。
 
 Linux 使用上游的 `manifest.yaml` 和插件文件格式。可在「Nova 星语设置 → 插件」导入 `.novaplugin`、ZIP 文件或已解压的目录。支持双拼、形码、辅助码、词库、主题、键位、短语、拼写规则、符号和 Lua 钩子。[Nova 插件市场校验器](https://github.com/nova-ime/nova-plugins/blob/main/scripts/novaplugin.py)
 

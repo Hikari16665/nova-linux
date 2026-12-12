@@ -13,7 +13,7 @@ sudo pacman -S --needed fcitx5 python leveldb marisa opencc yaml-cpp \
 
 ## 安装和升级
 
-下载 [GitHub Releases](https://github.com/Hikari16665/nova-linux/releases) 的匹配安装包和 `SHA256SUMS`。在两个文件所在目录校验已下载的包，然后解压。
+下载 [GitHub Releases](https://github.com/nova-ime/nova-linux/releases) 的匹配安装包和 `SHA256SUMS`。在两个文件所在目录校验已下载的包，然后解压。
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
@@ -26,6 +26,6 @@ Arch 用户可以用 `./install.sh --standard-panel` 切换到 Fcitx 5 普通候
 
 ## 来源与许可
 
-本项目使用 GPL-3.0。对应源码位于 [nova-linux GitHub 仓库](https://github.com/Hikari16665/nova-linux)，版本见包内 `VERSION`，依赖源码修订记录在该版本的 `scripts/sources.sh` 与 `.gitmodules`。静态依赖和 Fcitx 5 候选窗的上游声明见 `licenses/`。
+本项目使用 GPL-3.0。对应源码位于 [nova-linux GitHub 仓库](https://github.com/nova-ime/nova-linux)，版本见包内 `VERSION`，依赖源码修订记录在该版本的 `scripts/sources.sh` 与 `.gitmodules`。静态依赖和 Fcitx 5 候选窗的上游声明见 `licenses/`。
 
 GPT-2 模型和字表来自 [Nova 模型 v1](https://github.com/nova-ime/nova-model/releases/tag/v1)，上游以 GPL-3.0 发布。校验值见 `licenses/nova-model-SHA256SUMS`。随包词库从 [万象拼音 v18.1.8](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.1.8) 转换并编译，万象词库采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。转换工具在源码的 `scripts/wanxiang/`。随包插件的来源与授权见 `docs/plugins.md`。共享方案、候选窗主题和品牌资源来自 [Nova 星语](https://github.com/nova-ime/nova-macos)。

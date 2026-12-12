@@ -16,13 +16,13 @@ Linux 版沿用 Nova 跨平台组件的目录名，Fcitx 相关代码放在 `sou
 | `package/`、`scripts/` | 安装实现、构建脚本和词库转换工具。安装入口为 `scripts/install.sh`。 |
 | `tests/` | Fcitx 端到端冒烟测试。 |
 
-共享源码来自 [nova-macos 的 `189a5db` 提交](https://github.com/nova-ime/nova-macos/tree/189a5dba2676e959496fc9e4c7659256d2ff5049)。Linux 的模型线程和静态 ggml 适配保存在 `nova-lm/nova_lm.cc`。自然码键表的上游来源与授权见 [插件清单](../plugins/zrm/manifest.yaml)。
+共享源码来自 [nova-macos v1.0.6](https://github.com/nova-ime/nova-macos/tree/v1.0.6)。Linux 的模型线程和静态 ggml 适配保存在 `nova-lm/nova_lm.cc`。自然码键表的上游来源与授权见 [插件清单](../plugins/zrm/manifest.yaml)。
 
 `scripts/sources.sh` 根据 Git 子模块的版本准备 `.deps/librime`，并在这份构建副本中应用 Nova 补丁和接入插件。`scripts/prepare-data.sh` 下载并校验模型和万象词库，再把编译后的词库、模型和主题组装到 `.build/nova-data`。
 
 ## 持续集成与依赖更新
 
-推送到 `nova` 或向该分支发起 PR 时，GitHub Actions 会在 Arch Linux x86_64 容器里构建，运行候选窗单元测试、Fcitx 和 IBus 冒烟测试，并验证安装和升级。也可在 Actions 页面手动运行 CI。
+推送到 `nova` 或向该分支发起 PR 时，GitHub Actions 会在 Arch Linux、Ubuntu 26.04 和 Debian 13 的 x86_64 容器里构建，运行候选窗单元测试、Fcitx 和 IBus 冒烟测试，并验证安装和升级。也可在 Actions 页面手动运行 CI。
 
 Dependabot 每周检查 GitHub Actions。librime 子模块随上游 Nova 正式版本核对，更新时同步修改 `scripts/sources.sh` 中供源码压缩包使用的版本。
 

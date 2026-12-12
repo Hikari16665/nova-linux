@@ -17,7 +17,7 @@ from novaplugin import parse_finite_num
 from store import LAYOUT_TYPES, OPTIONS, THEMES, TYPES, Store, setting_choices
 
 APP_ID = "org.novaime.Settings"
-SITE = "https://github.com/Hikari16665/nova-linux"
+SITE = "https://github.com/nova-ime/nova-linux"
 
 
 def box(vertical=False, spacing=8):

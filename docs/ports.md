@@ -4,7 +4,7 @@
 
 认领时填写 GitHub 维护者和已验证的架构。发布后在 `packages` 登记 `nova_version`、`architecture`、`download_url` 和 `sha256`。版本与对应的 Release 一致，已有预发布包保留原有的 `-rc` 后缀。下载地址为可公开访问的 HTTPS 直链。
 
-`v1.0.5.5-rc.1` 是 Linux 候选版，以 Nova macOS 的正式 `v1.0.5.5` 为版本基线，使用 [公开开发快照 `281a017`](https://github.com/nova-ime/nova-macos/tree/281a01722c4f273f15961357d7559ac1a36a1089)。Linux 正式发布前，用正式 tag 重新同步方案、`nova_lm.cc` 和两份 librime 补丁，保留 Linux 的静态 ggml、加载线程回收和自然码键表覆盖，并复跑 Arch 验收。
+当前共享方案和模型代码基于 [Nova macOS v1.0.6](https://github.com/nova-ime/nova-macos/tree/v1.0.6)。Linux 保留静态 ggml、加载线程回收和自然码键表覆盖。
 
 ## 更新 Arch 安装包
 

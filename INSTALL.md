@@ -26,7 +26,7 @@ sudo pacman -S --needed base-devel cmake git curl unzip python \
 ## 构建
 
 ```bash
-git clone --recurse-submodules https://github.com/Hikari16665/nova-linux.git
+git clone --recurse-submodules https://github.com/nova-ime/nova-linux.git
 cd nova-linux
 scripts/build.sh --nova-panel
 scripts/test.sh
