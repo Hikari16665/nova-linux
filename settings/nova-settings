@@ -183,6 +183,14 @@ class Settings(Gtk.Application):
             control = Gtk.CheckButton(label=text, active=values.get(key, default))
             control.connect("toggled", lambda widget, key=key: self.set_value(key, widget.get_active(), True))
             panel.append(control)
+        styles = {"edit_as_you_go": "一边输一边选", "pick_at_end": "输入完再选"}
+        style = self.config.get("input_style", "edit_as_you_go")
+        self.choose(panel, "整句输入风格", styles, style,
+                    lambda value: self.set_value("input_style", value))
+        if style != "pick_at_end":
+            ranges = {str(count): f"最近 {count} 个字" for count in (2, 3, 4, 6)}
+            self.choose(panel, "自动改字范围", ranges, str(self.config.get("auto_fix_chars", 2)),
+                        lambda value: self.set_value("auto_fix_chars", int(value)))
         panel.append(label("单按 Shift 切换中英文。方言模糊音和自定义键位可在插件页启用。", "dim-label"))
 
     def look_page(self, panel):

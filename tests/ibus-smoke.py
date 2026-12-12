@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 from datetime import date
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -60,7 +61,7 @@ def send_keys(context, keys):
 
 
 def verify_market(store, market, context, commits, preedits):
-    for name in ("symbols", "datetime", "emoji", "pending-punctuation", "sp-tail-initial", "idle-reveal"):
+    for name in ("symbols", "datetime", "emoji", "pending-punctuation", "sp-single-letter"):
         store.import_plugin(market / name)
     plugins = store.plugins(store.read())
     store.set_plugin_setting(plugins["symbols"], "lead", "slash")
@@ -89,7 +90,28 @@ def verify_market(store, market, context, commits, preedits):
 
     with store.edit() as config:
         config["layout"] = "zrm"
-    store.set_plugin_setting(plugins["idle-reveal"], "idle_sec", "1")
+    expect_commit((("n", 49), (" ", 57)), "你")
+    store.change_plugin("sp-single-letter", False)
+    expect_commit((("n", 49), (" ", 57)), "n")
+
+    # Use a single-key test hook so the timer result is visible through IBus.
+    code = """return {
+  on_filter = function(candidates, ctx)
+    if nova.layout(ctx).raw ~= "n" then return candidates end
+    if nova.is_idle(ctx) then return {{ text = "呢", start = 0, _end = 1 }} end
+    nova.request_idle(ctx, 1000)
+    return candidates
+  end,
+}""".encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="nova-idle-plugin-") as directory:
+        path = Path(directory)
+        (path / "hook.lua").write_bytes(code)
+        digest = hashlib.sha256(code).hexdigest()
+        (path / "manifest.yaml").write_text(
+            "id: smoke-idle\ntype: hook\nname: Smoke Idle\nversion: 1.0.0\n"
+            "author: Nova\nlicense: GPL-3.0\ncapabilities: override_empty_tree\n"
+            f"files:\n  hook.lua: {digest}\n", encoding="utf-8")
+        store.import_plugin(path)
     commits.clear()
     preedits.clear()
     send_keys(context, (("n", 49),))
@@ -99,7 +121,7 @@ def verify_market(store, market, context, commits, preedits):
     wait_for(lambda: "呢" in preedits, "The idle timer did not refresh the market hook candidate", seconds=4)
     expect_commit(((" ", 57),), "呢")
 
-    store.change_plugin("sp-tail-initial", False)
+    store.change_plugin("smoke-idle", False)
     expect_commit((("n", 49), (" ", 57)), "n")
     print("nova: market symbols, date, emoji, pending punctuation, idle hooks and live disabling passed")
 

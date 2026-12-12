@@ -448,6 +448,8 @@ private:
             api_.set_property(session, "nova_lm_app", ic->program().c_str());
             api_.set_property(session, "nova_plugins_gen", std::to_string(settingsRevision_).c_str());
             api_.set_property(session, "nova_overview_mode", "auto");
+            api_.set_property(session, "nova_lm_input_style", setting("input_style", "").c_str());
+            api_.set_property(session, "nova_lm_auto_fix", setting("auto_fix_chars", "").c_str());
             if (current.settingsRevision != settingsRevision_) {
                 for (const auto *name : {"full_shape", "ascii_punct", "english"}) {
                     api_.set_option(session, name, options(name).value_or(std::string_view(name) == "english"));
