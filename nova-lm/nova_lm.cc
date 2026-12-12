@@ -18,9 +18,15 @@
 // The tree of scored prefixes lives in a KV cache (tree_lm.h), so each keystroke runs only the
 // prefixes it adds. The context is run once, when text is committed.
 //
-// With `repick` on, a block GPT-2 would write differently (its share is below `repick_tau` and
-// another text has a larger share) takes that text: the first candidate and the tree change, and
-// the decoder's text becomes the alternative. Blocks nova_sentences froze (s flag) and blocks the
+// With `repick` on, a block GPT-2 would write differently takes that text: the first candidate and the
+// tree change, and the decoder's text becomes the alternative. On the character-level path (Nova-1, Lite)
+// the highest-scoring whole sentence of the same length is the writing every block takes (repick_tau
+// is then used only by the reranker's Stage-1 reference sentence). On eval0 (1435 sentences) this takes sentences right typed through
+// from 81.25% to 83.48%, and key by key from 78.75% to 80.42%. The sentence's last block, when it is a
+// real lexicon word, still stays against an out-of-lexicon rewriting (the beam can stitch scatter such as
+// 鬼当 before 按钮 is typed) unless the model is nearly sure: its share is below `tail_release_conf`
+// (0.02) and the rewriting's share above `tail_release_alt` (0.85); 归档 after 把 (0.058 against 0.713)
+// stays. 的/地/得 keep the decision below, frozen blocks stay unless NOVA_REPICK_FROZEN. Blocks nova_sentences froze (s flag) and blocks the
 // user chose stay as they are, and so do blocks whose text the user picked before (w flag, nova_picked.lua:
 // nova-macos#19) and blocks with an abbreviated syllable (full-pinyin `nh`, see
 // kWildcard); they are still marked orange and keep GPT-2's alternative. Off unless nova_lm/repick is set; nova.schema.yaml turns it on.
@@ -67,12 +73,12 @@
 // Schema options (all under nova_lm/): enabled, model (GGUF, relative to the user or shared data
 // directory), charmap (`code \t chars` per line), rare (`rare_share \t x` first, then
 // `code \t character \t share` per reading, see score()), reading_weight, tau, sentences, beam,
-// threads, context, drop_orange_context, repick, repick_tau, entity, entity_threshold, debug.
+// threads, context, drop_orange_context, repick, repick_tau, tail_release_conf, tail_release_alt, entity, entity_threshold, debug.
 // With debug on, property nova_lm holds the time this filter took and every block's share, and
 // a test can set property nova_lm_history to replace the committed text ("-" for none); the
 // environment then overrides the schema: NOVA_REPICK=<repick_tau> turns repick on,
 // NOVA_REPICK_FROZEN=1 lets it change frozen blocks too, NOVA_READING=<reading_weight>, and
-// NOVA_DE_MARGIN=<toward 地/得>[,<toward 的>] (negative leaves 的/地/得 alone), NOVA_ENTITY=<entity_threshold>
+// NOVA_TAIL_RELEASE=<tail_release_conf>[,<tail_release_alt>], NOVA_DE_MARGIN=<toward 地/得>[,<toward 的>] (negative leaves 的/地/得 alone), NOVA_ENTITY=<entity_threshold>
 // turns entity on (NOVA_ENT_DUMP=<file> appends the head's probabilities per final first choice).
 //
 // Entity (off by default; needs a model with the entity head, else it stays off): person and place names as one
@@ -913,7 +919,11 @@ class NovaLmFilter : public rime::Filter {
       config->GetBool("nova_lm/drop_orange_context", &drop_orange_);
       config->GetBool("nova_lm/repick", &repick_);
       config->GetDouble("nova_lm/repick_tau", &repick_tau_);
+      config->GetDouble("nova_lm/tail_release_conf", &tail_release_conf_);
+      config->GetDouble("nova_lm/tail_release_alt", &tail_release_alt_);
       config->GetInt("nova_lm/repick_min_syllables", &repick_min_syllables_);
+      config->GetInt("nova_lm/display_memory", &memory_syllables_);
+      config->GetDouble("nova_lm/display_memory_mark", &memory_mark_ratio_);
       if (repick_min_syllables_ < 0) repick_min_syllables_ = 0;
       config->GetDouble("nova_lm/reading_weight", &reading_w_);
       config->GetBool("nova_lm/entity", &entity_);
@@ -937,6 +947,12 @@ class NovaLmFilter : public rime::Filter {
         repick_tau_ = atof(e);
       }
       repick_frozen_ = getenv("NOVA_REPICK_FROZEN") != nullptr;
+      if (const char *e = getenv("NOVA_TAIL_RELEASE")) {  // <conf>[,<alt>]
+        tail_release_conf_ = atof(e);
+        if (const char *comma = strchr(e, ',')) tail_release_alt_ = atof(comma + 1);
+      }
+      if (const char *e = getenv("NOVA_DISPLAY_MEMORY")) memory_syllables_ = atoi(e);
+      if (const char *e = getenv("NOVA_DISPLAY_MEMORY_MARK")) memory_mark_ratio_ = atof(e);
       if (const char *e = getenv("NOVA_ENTITY")) {  // <threshold>: merge person and place names into one block
         entity_ = true;
         entity_thr_ = atof(e);
@@ -981,6 +997,7 @@ class NovaLmFilter : public rime::Filter {
     base_tau_ = tau_;
     base_repick_tau_ = repick_tau_;
     base_reranker_w_ = reranker_w_;
+    base_memory_syllables_ = memory_syllables_;
     g_want_ent = entity_;
     model(model_file_, charmap_file_, rare_file_, lexicon_file_, word_readings_file_, threads_, primary_gpu_);
     if (!reranker_file_.empty()) reranker_model(reranker_file_, threads_, reranker_gpu_);
@@ -1262,6 +1279,27 @@ class NovaLmFilter : public rime::Filter {
     }
     auto t1 = std::chrono::steady_clock::now();
     string tree = ctx->get_property("nova_tree");
+    // 双拼简拼混输的末尾单键简拼：nova_qp_tail 是 nova_quanpin 标的当时整串编码（这一键当简拼猜了一个字）。
+    // 猜的字只给这一步看：进入这一步前存下给下一键用的记忆（词块稳定计数、音节数、人名合并标记、首选整句），
+    // 离开这一步时放回去，下一键看到的和不装插件时没打完的音节一样（Lua 那边是 nova_tree_base）。
+    {
+      const string in_now = ctx->input();
+      if (!tail_input_.empty() && in_now != tail_input_) {
+        last_ages_ = tail_saved_.ages;
+        last_syllables_ = tail_saved_.syllables;
+        last_marks_ = tail_saved_.marks;
+        prev_top_ = tail_saved_.top;
+        last_keys_ = tail_saved_.keys;
+        mem_input_ = tail_saved_.input;
+        last_bounds_ = tail_saved_.bounds;
+        tail_input_.clear();
+      }
+      if (ctx->get_property("nova_qp_tail") == in_now && tail_input_ != in_now) {
+        tail_saved_ = {last_ages_, last_syllables_, last_marks_, prev_top_, last_keys_, mem_input_, last_bounds_};
+        tail_input_ = in_now;
+      }
+      tail_guess_now_ = !tail_input_.empty();
+    }
     // nova_redecode is `from:to:input`, valid while the input is the one it was written for.
     string redecode = ctx->get_property("nova_redecode");
     size_t colon = redecode.find(':');
@@ -1334,6 +1372,8 @@ class NovaLmFilter : public rime::Filter {
     char mark = 0;      // '&' merged by the entity head, '%' cut out of a larger block, see merge_entities
     float conf = 1.f;
     u32string alt;
+    bool restored = false;  // display memory put the last key's text back (see memory_syllables_)
+    double alt_share = 0;   // share of the model's other reading, for restored blocks
   };
   using AltMap = std::unordered_map<string, vector<std::pair<string, float>>>;
 
@@ -1376,6 +1416,15 @@ class NovaLmFilter : public rime::Filter {
     tau_ = parse_unit_open(ctx->get_property("nova_lm_tau"), &v) ? v : base_tau_;
     repick_tau_ = parse_unit_open(ctx->get_property("nova_lm_repick_tau"), &v) ? v : base_repick_tau_;
     reranker_w_ = parse_nonneg_float(ctx->get_property("nova_lm_reranker_weight"), &v) ? v : base_reranker_w_;
+    // 设置里的「整句输入风格」：edit_as_you_go 一边输一边选（显示记忆），pick_at_end 输入完再选（每一键都可以改整句）；
+    // 没设时按 nova.schema.yaml 的 display_memory。一边输一边选时，「AI 重排范围」nova_lm_auto_fix（1–8 个字）
+    // 定后文还能自动改最近几个字，没设时同 display_memory（没开则 2）。
+    const string style = ctx->get_property("nova_lm_input_style");
+    const string fix_s = ctx->get_property("nova_lm_auto_fix");
+    const int fix = (fix_s.size() == 1 && fix_s[0] >= '1' && fix_s[0] <= '8') ? fix_s[0] - '0' : 0;
+    if (style == "pick_at_end") memory_syllables_ = 0;
+    else if (style == "edit_as_you_go") memory_syllables_ = fix ? fix : (base_memory_syllables_ > 0 ? base_memory_syllables_ : 2);
+    else memory_syllables_ = base_memory_syllables_;
   }
 
   // Stage-2 async reranker worker & prefix-tree scorer -------------------------------------------------
@@ -2564,6 +2613,8 @@ class NovaLmFilter : public rime::Filter {
   }
 
   void reset_transient_state() {
+    tail_input_.clear();
+    tail_saved_ = KeyMemory();
     shown_top_.clear();
     shown_orange_.clear();
     shown_picked_.clear();
@@ -2575,6 +2626,9 @@ class NovaLmFilter : public rime::Filter {
     last_out_tree_.clear();
     last_out_keys_.clear();
     last_out_top_.clear();
+    last_keys_.clear();
+    mem_input_.clear();
+    last_bounds_.clear();
     last_out_orange_.clear();
     last_out_blocks_ = 0;
   }
@@ -3481,7 +3535,12 @@ class NovaLmFilter : public rime::Filter {
     const int PROT_SLOTS = 4;
     const int MAX_GRAFTS = 20;
     const bool is_ultra = m.lm.d_model() > 1024;
-    const float EOS_W = is_ultra ? 0.70f : 0.55f;
+    // End-of-sentence weight, halved from 0.55 (Large) / 0.70 (Ultra). The full weight lets the tail of a half-typed
+    // sentence pull earlier, already displayed characters into a different reading. On eval1 (sentence by sentence,
+    // end style) halving cut changes of characters four or more positions back from 860 to 729 (Large) and 831 to 652
+    // (Ultra); whole-sentence accuracy moved -5 / -1 sentences (not significant). Quarter or zero starts to cost
+    // sentence-final accuracy.
+    const float EOS_W = is_ultra ? 0.35f : 0.275f;
     const float W_RD = is_ultra ? 0.80f : 0.85f;
     const float W_LEX = 0.06f;
     const float W_NW = is_ultra ? 0.00f : 0.20f;
@@ -3491,8 +3550,10 @@ class NovaLmFilter : public rime::Filter {
     for (size_t k = 0; k < n_syl; ++k) raw_codes[k] = keys[k].size() >= 2 ? keys[k].substr(0, 2) : keys[k];
     vector<char32_t> pinned(n_syl, U'\0');
     bool all_pinned = true;
+    // Frozen blocks (text before a pick, beside a learned boundary, an unchanged input) keep their text like chosen
+    // ones: the whole-sentence search must not rewrite them, as the per-block path does not.
     for (const auto &blk : blocks) {
-      if (blk.chosen || blk.aux || blk.abbr) {
+      if (blk.chosen || blk.aux || blk.abbr || (blk.frozen && !repick_frozen_)) {
         for (size_t k = blk.a; k < blk.b && k < n_syl; ++k) pinned[k] = top[k];
       } else {
         all_pinned = false;
@@ -3754,7 +3815,7 @@ class NovaLmFilter : public rime::Filter {
     add_c(top);
     for (const auto &s : sentences) add_c(s);
     for (const auto &blk : blocks) {
-      if (blk.chosen || blk.aux || blk.abbr || blk.user || blk.b <= blk.a) continue;
+      if (blk.chosen || blk.aux || blk.abbr || blk.user || (blk.frozen && !repick_frozen_) || blk.b <= blk.a) continue;
       const size_t blen = blk.b - blk.a;
       int b_added = 0;
       for (size_t fk = 5; fk < blk.fields.size() && b_added < 2; ++fk) {
@@ -4324,6 +4385,9 @@ class NovaLmFilter : public rime::Filter {
             made.push_back(make(lo, hi));
             lo = hi;
           }
+        // A word may start inside this group and end in a block that did not take the cut (hi > gh, skipped above):
+        // keep the leftover characters as one block so the tree still covers every character of the top sentence.
+        if (lo < gh) made.push_back(make(lo, gh));
         i = k;
       }
       const size_t count = made.size();
@@ -4411,6 +4475,8 @@ class NovaLmFilter : public rime::Filter {
         *info = " cached_frozen";
         shown_top_ = last_out_top_;
         prev_top_ = last_out_top_;
+        last_keys_ = keys;
+        mem_input_ = cur_inp;
         shown_orange_ = last_out_orange_;
         shown_picked_ = chosen_spans;
         retexted_ = !sentences.empty() && shown_top_ != sentences[0];
@@ -4470,6 +4536,59 @@ class NovaLmFilter : public rime::Filter {
       if (std::find(sentences.begin(), sentences.end(), carry) == sentences.end()) sentences.push_back(carry);
     }
 
+    // Display memory (memory_syllables_ > 0): how much of the last key's sentence still stands, 0 = none. Only while
+    // the user types on at the end: deleting, a focused block, a pick (nova_open_from) or a [ / ] recut
+    // (nova_redecode) leave the sentence to the model as before.
+    auto memory_bound = [&](const u32string &t) -> size_t {
+      if (memory_syllables_ <= 0 || tail_guess_now_ || last_top_.empty() || !rctx || t.empty()) return 0;
+      const string in_now = rctx->input();
+      if (in_now.empty() || in_now.size() < mem_input_.size()) return 0;
+      for (const auto &blk : blocks)
+        if (blk.focus) return 0;
+      string rd = rctx->get_property("nova_redecode");
+      size_t c2 = rd.find(':');
+      if (c2 != string::npos) c2 = rd.find(':', c2 + 1);
+      if (c2 != string::npos && rd.substr(c2 + 1) == in_now) return 0;
+      if (!rctx->get_property("nova_open_from").empty()) return 0;
+      // The character being typed never counts toward the window: in quanpin the letters of one syllable keep the
+      // sentence length, and the window must not slide until the next syllable starts (as at a 自然码 even key).
+      size_t settled = std::min(last_top_.size(), t.size() - 1);
+      settled = settled > (size_t)memory_syllables_ ? settled - memory_syllables_ : 0;
+      for (size_t i = 0; i < settled; i++)
+        if (i >= last_keys_.size() || i >= keys.size() || keys[i] != last_keys_[i]) {
+          settled = i;
+          break;
+        }
+      // Keep the cut where neither the last key's words nor this key's are torn apart with different characters on
+      // the two sides: 八桂|档案 then 把|归档|按钮 cannot keep 八 (八归档按钮), so it keeps nothing; 很难|往前走 then
+      // 很|难忘|前走了 keeps 往 (前走 is the same in both).
+      for (size_t c = settled; c > 0;) {
+        size_t nc = c;
+        for (size_t k = 0; k + 1 < last_bounds_.size(); k++)
+          if (last_bounds_[k] < c && c < last_bounds_[k + 1]) {
+            const size_t ob = last_bounds_[k + 1];
+            if (ob > t.size() || t.compare(c, ob - c, last_top_, c, ob - c) != 0) nc = std::min(nc, last_bounds_[k]);
+          }
+        for (const auto &blk : blocks)
+          if (blk.a < c && c < blk.b && t.compare(blk.a, c - blk.a, last_top_, blk.a, c - blk.a) != 0)
+            nc = std::min(nc, blk.a);
+        if (nc == c) break;
+        c = nc;
+        settled = c;
+      }
+      return settled;
+    };
+    // The remembered sentence (remembered blocks + this key's tail) is scored with the decoder's sentences, so a
+    // restored block's share compares it with the model's reading instead of reading 0 when the beam pruned it.
+    if (const size_t bound = memory_bound(top)) {
+      u32string cand = top;
+      for (const auto &blk : blocks) {
+        if (blk.b > bound) break;
+        if (blk.chosen || blk.aux || blk.abbr || blk.frozen) continue;
+        cand.replace(blk.a, blk.b - blk.a, last_top_, blk.a, blk.b - blk.a);
+      }
+      if (cand != top && std::find(sentences.begin(), sentences.end(), cand) == sentences.end()) sentences.push_back(cand);
+    }
     const AltMap alts = parse_qp_alt(alts_prop);
     const int cur_beam = (has_rr && (is_idle_now || rr_sync_now)) ? beam_ : std::min(beam_, 20);
     std::unordered_map<u32string, float> scored;
@@ -4682,8 +4801,38 @@ class NovaLmFilter : public rime::Filter {
     };
     const bool has_rr_map = rr_applied && rr_winner.size() == top.size();
     const bool has_bpe_map = !has_rr_map && bpe_applied && bpe_winner.size() == top.size();
-    const bool has_map = has_rr_map || has_bpe_map;
-    const u32string &map_winner = has_rr_map ? rr_winner : bpe_winner;
+    // Character-level path (no reranker winner, no bpe_v3 winner): the highest-scoring whole sentence of the same
+    // length wins, block by block, instead of judging every block by its own share (repick_tau). A block's share
+    // splits over the many near-equal writings of the blocks around it, so a share-based test left right answers
+    // unchanged (贱人 -> 见人, 知道 -> 之道, 器具 -> 齐聚: the model's share close to 1 for the sentence).
+    u32string seg_winner;
+    if (!rr_applied && !bpe_applied && can_repick) {
+      // Blocks the sentence may not rewrite (picked, aux-code, abbreviated, user-picked, frozen unless repick_frozen_):
+      // only sentences that keep their text there compete, else those blocks would stay while the rest follows a
+      // sentence that wrote them differently, and the two halves would not fit together.
+      vector<std::pair<size_t, size_t>> pinned;
+      for (const auto &blk : blocks)
+        if (blk.chosen || blk.aux || blk.abbr || blk.user || (blk.frozen && !repick_frozen_)) pinned.emplace_back(blk.a, blk.b);
+      float bv = -INFINITY;
+      for (const auto &[s, v] : scored) {
+        if (s.size() != top.size() || v <= bv) continue;
+        bool same = true;
+        for (const auto &[pa, pb] : pinned)
+          if (norm(s.substr(pa, pb - pa)) != norm(top.substr(pa, pb - pa))) {
+            same = false;
+            break;
+          }
+        if (!same) continue;
+        bv = v;
+        seg_winner = s;
+      }
+      // `top` already carries the 的/地/得 decision (recent, de_margin_): the sentence maximum must not undo it.
+      for (size_t k = 0; k < seg_winner.size(); k++)
+        if (is_de(top[k]) && is_de(seg_winner[k])) seg_winner[k] = top[k];
+    }
+    const bool has_seg_map = !seg_winner.empty() && seg_winner.size() == top.size();
+    const bool has_map = has_rr_map || has_bpe_map || has_seg_map;
+    const u32string &map_winner = has_rr_map ? rr_winner : (has_bpe_map ? bpe_winner : seg_winner);
     for (auto &blk : blocks) {
       if (blk.chosen) continue;
       if (blk.de) retext(blk, top.substr(blk.a, blk.b - blk.a));
@@ -4701,7 +4850,11 @@ class NovaLmFilter : public rime::Filter {
       // context is typed. The bpe_v3 winner comes from a word-level search with lexicon jumps, so it is trusted at the
       // tail too: on nova-eval eval1 the guard only cost Large/Ultra 1-2% (句末「资料时」 kept as 「资料室」), and the
       // 把+gvdh / gvdhrfkj / tlih cases give the same results with or without it.
-      const bool tail_real_word_guard = is_tail && real_to_scatter && !has_bpe_map;
+      // On the character-level whole-sentence path the guard lets go when the model is nearly sure: the block's own
+      // share is under tail_release_conf_ and the other writing's share is over tail_release_alt_ (归档 after 把 has
+      // 0.058 against 鬼当 0.713 and stays; 贱人 -> 见人 has a share near 1 for the other writing).
+      const bool tail_released = has_seg_map && blk.conf < tail_release_conf_ && alt_mass > tail_release_alt_;
+      const bool tail_real_word_guard = is_tail && real_to_scatter && !has_bpe_map && !tail_released;
       // Non-tail real lexicon words (e.g. 任意) may still be overwritten by out-of-lexicon scatter
       // when right context overwhelmingly demands it (e.g. 把鬼当人看), or when full-sentence MAP has verified right context.
       const bool mid_scatter_guard = !is_tail && real_to_scatter &&
@@ -4715,8 +4868,12 @@ class NovaLmFilter : public rime::Filter {
       // A focused block is repicked like an unfocused one: focusing (Tab, or the automatic move to the next block after
       // choosing one) must not flip its text back to the decoder's (器 -> 其). Its paged alternatives still come from
       // nova_sentences unchanged (see the blk.focus branch below); blocks the user chose stay protected (chosen).
+      // The bpe_v3 winner leaves frozen blocks alone (run_bpe_v3 pins them); the reranker winner may rewrite them, it
+      // runs at idle when the Lua side has frozen every block of an unchanged input. The whole-sentence winner of the
+      // character-level path leaves them alone like the per-block path, unless repick_frozen_ (its candidates agree with `top` there).
       if (has_map) {
         if (can_repick && !blk.aux && !blk.abbr && (!blk.user || user_soft_override) &&
+            (!blk.frozen || repick_frozen_ || has_rr_map) &&
             !tail_real_word_guard && !mid_scatter_guard && target.size() == cur.size() && target != cur) {
           top.replace(blk.a, cur.size(), target);
           retext(blk, target);
@@ -4738,7 +4895,26 @@ class NovaLmFilter : public rime::Filter {
         swaps_++;
       }
     }
-    if (can_repick) resegment(m, blocks, top, assess);
+    // Display memory: blocks wholly inside what the last key showed (but its last N characters) get the shown text
+    // back; the model's reading (the shadow) becomes the block's first alternative and marks it orange when its
+    // share beats the shown text's by memory_mark_ratio_. It never rewrites them by itself.
+    int restored_n = 0;
+    if (const size_t settled = memory_bound(top)) {
+      for (auto &blk : blocks) {
+        if (blk.b > settled) break;
+        if (blk.chosen || blk.aux || blk.abbr || blk.frozen) continue;
+        const u32string cur = top.substr(blk.a, blk.b - blk.a), mem = last_top_.substr(blk.a, blk.b - blk.a);
+        if (cur == mem) continue;
+        top.replace(blk.a, mem.size(), mem);
+        retext(blk, mem);
+        blk.alt_share = assess(blk);
+        if (blk.alt.empty()) blk.alt = cur;
+        blk.restored = true;
+        blk.swapped = true;
+        restored_n++;
+      }
+    }
+    if (can_repick || restored_n) resegment(m, blocks, top, assess);
 
     // Promote high-confidence standalone 2-syllable fuzzy lexicon words (e.g. zhengde -> 真的,
     // shikao -> 思考, qinkuang -> 情况) when fuzzy algebra is active and GPT-2 overwhelmingly prefers
@@ -4855,7 +5031,7 @@ class NovaLmFilter : public rime::Filter {
     const bool overview_off = overview_mode == "off";
     const bool overview_focus_only = overview_mode == "focus_only";
     auto orange = [&](const Block &b) {
-      return !b.chosen && !b.aux && b.conf < tau_;
+      return !b.chosen && !b.aux && (b.conf < tau_ || (b.restored && b.alt_share > b.conf * memory_mark_ratio_));
     };
     auto head_has = [](const Block &b, char c) {
       const string &flags = b.fields[0];
@@ -4992,7 +5168,7 @@ class NovaLmFilter : public rime::Filter {
     }
     dbg << " flags=";  // what the panel gets, block by block
     for (size_t i = 0; i < blocks.size(); i++) dbg << (i ? "," : "") << blocks[i].fields[0];
-    dbg << " swaps=" << swaps_ << " recut=" << resegments_ << " tau=" << (int)(1000 * tau_) << "e-3 from=" << beam_from_ << "/" << keys.size() << " nodes=" << m.lm.size() << " sentences=" << scored.size() << rr_dbg;
+    dbg << " mem=" << restored_n << " swaps=" << swaps_ << " recut=" << resegments_ << " tau=" << (int)(1000 * tau_) << "e-3 from=" << beam_from_ << "/" << keys.size() << " nodes=" << m.lm.size() << " sentences=" << scored.size() << rr_dbg;
     if (entity_on) dbg << " ents=" << ent_merged << "/" << ent_split << " ent_ms=" << ent_flush_ms << "+" << ent_ms - ent_flush_ms;
     for (auto &line : typo_lines) {
       rerank_typo(m, line);
@@ -5012,6 +5188,11 @@ class NovaLmFilter : public rime::Filter {
       if (blk.mark) last_marks_[blk.fields[1] + ":" + blk.fields[2] + ":" + encode(top.substr(blk.a, blk.b - blk.a))] = blk.mark;
     shown_top_ = top;
     prev_top_ = top;
+    last_keys_ = keys;
+    mem_input_ = rctx ? rctx->input() : string();
+    last_bounds_.clear();
+    for (const auto &blk : blocks) last_bounds_.push_back(blk.a);
+    last_bounds_.push_back(top.size());
     retexted_ = top != given;
     for (const auto &blk : blocks)
       if (orange(blk)) shown_orange_.emplace_back(blk.a, blk.b);
@@ -5048,8 +5229,19 @@ class NovaLmFilter : public rime::Filter {
   bool drop_orange_ = true;  // nova_lm/drop_orange_context
   bool repick_ = false, repick_frozen_ = false;
   double repick_tau_ = 0.2, base_repick_tau_ = 0.2;
+  // Sentence tail of the character-level path: a real lexicon word at the end is kept against an out-of-lexicon
+  // rewriting unless its share is below tail_release_conf_ and the rewriting's share is above tail_release_alt_.
+  double tail_release_conf_ = 0.02, tail_release_alt_ = 0.85;
   const Model *last_model_ptr_ = nullptr;
   int repick_min_syllables_ = 3;
+  // Display memory (nova_lm/display_memory, N > 0): while the user types on at the end, the characters the last key
+  // showed stay as they were except its last N; the model's other reading of them only marks the block orange (see
+  // memory_bound in Apply). 0: off, every key may rewrite the whole sentence.
+  int memory_syllables_ = 0, base_memory_syllables_ = 0;
+  double memory_mark_ratio_ = 1.0;  // nova_lm/display_memory_mark: how much more share the other reading needs to mark
+  vector<string> last_keys_;        // syllable code of each character of the last key's first sentence
+  string mem_input_;                // the input the last key showed it for
+  vector<size_t> last_bounds_;      // where the last key's blocks start, and its length
   bool entity_ = false;  // nova_lm/entity: merge person and place names, needs a model with the entity head
   double entity_thr_ = 0.8;  // nova_lm/entity_threshold: least probability of any character's tag inside a name
   std::unordered_map<string, char> last_marks_;  // `from:to:text` of the blocks marked '&' or '%' on the last key
@@ -5060,6 +5252,19 @@ class NovaLmFilter : public rime::Filter {
   // Blocks of the last key (`from:to:text`) and how many syllables each has kept its text.
   std::unordered_map<string, int> last_ages_;
   size_t last_syllables_ = 0;
+  // 末尾单键简拼那一步之前给下一键用的记忆，和那一步的输入（见 Apply 里 nova_qp_tail 一段）。
+  struct KeyMemory {
+    std::unordered_map<string, int> ages;
+    size_t syllables = 0;
+    std::unordered_map<string, char> marks;
+    u32string top;
+    vector<string> keys;
+    string input;
+    vector<size_t> bounds;
+  };
+  KeyMemory tail_saved_;
+  string tail_input_;
+  bool tail_guess_now_ = false;  // this key is a 双拼简拼混输 tail-guess key (input == tail_input_)
   rime::connection commit_;
   u32string history_;
   // 标点暂存的前文（属性 nova_pending_prefix，原样和规整后各一份）；上屏时随整段一起进 history_。
